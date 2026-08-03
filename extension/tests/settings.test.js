@@ -1,0 +1,2 @@
+import test from "node:test";import assert from "node:assert/strict";import {DEFAULT_SETTINGS,getSettings,saveSettings} from "../src/shared/settings.js";
+test("stored settings merge with defaults",async()=>{let value={settings:{mp3Bitrate:320}};globalThis.browser={storage:{local:{get:async()=>value,set:async next=>{value=next}}}};const settings=await getSettings();assert.equal(settings.mp3Bitrate,320);assert.equal(settings.mp4Mode,DEFAULT_SETTINGS.mp4Mode);await saveSettings({...settings,unknown:"ignored"});assert.equal(value.settings.unknown,undefined)});

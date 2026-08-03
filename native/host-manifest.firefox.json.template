@@ -1,0 +1,7 @@
+{
+  "name": "com.youtube_quick_downloader",
+  "description": "Local media companion for YouTube Quick Downloader",
+  "path": "__HOST_PATH__",
+  "type": "stdio",
+  "allowed_extensions": ["__EXTENSION_ID__"]
+}

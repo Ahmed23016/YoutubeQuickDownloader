@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>YouTube Quick Downloader</title><link rel="stylesheet" href="popup.css"></head>
+<body><header><div class="brand"><img src="../icons/icon-96.svg" alt=""><div><h1>YouTube Quick Downloader</h1><p>Download video or audio</p></div></div><button id="settings" class="icon" title="Settings">⚙</button></header>
+<main><div id="native" class="status"><span class="dot"></span><span>Connecting to downloader…</span></div>
+<section id="unsupported" hidden><div class="empty">Open a supported YouTube video, Short, livestream, or playlist.</div><button id="setup" class="secondary">Setup instructions</button></section>
+<section id="loading"><div class="skeleton thumbnail"></div><div class="skeleton line"></div><div class="skeleton line short"></div></section>
+<section id="media" hidden><img id="thumbnail" alt="Video thumbnail"><h2 id="title"></h2><p id="byline"></p><div id="facts" class="facts"></div>
+<div class="tabs" role="tablist"><button data-type="mp4" class="active">MP4</button><button data-type="mp3">MP3</button><button data-type="original-audio" id="originalTab">Original</button></div>
+<div id="videoOptions"><label>Quality<select id="quality"></select></label><label>MP4 mode<select id="mp4Mode"><option value="compatible">Compatible MP4 — works on most devices</option><option value="best">Best-quality MP4 — may take longer</option></select></label></div>
+<div id="audioOptions" hidden><label>MP3 bitrate<select id="bitrate"><option>128</option><option selected>192</option><option>256</option><option>320</option></select></label><label class="check"><input id="thumbnailCover" type="checkbox" checked> Embed thumbnail as cover art</label><p class="hint">Higher MP3 bitrates cannot restore detail absent from the source.</p></div>
+<div id="originalOptions" hidden><p class="hint">Preserves the highest-quality source audio without MP3 conversion. Output may be M4A, WebM, or Opus.</p></div>
+<div id="playlistOptions" hidden><label>Playlist<select id="playlist"><option value="false">Current video only</option><option value="true">Entire playlist</option></select></label></div>
+<div id="liveWarning" class="warning" hidden>Live downloads can run for a long time, create large files, and require final processing if stopped.</div>
+<button id="download" class="primary">Download</button><button id="progress" class="secondary">View downloads</button><p id="message" class="message"></p></section></main>
+<script type="module" src="index.js"></script></body></html>

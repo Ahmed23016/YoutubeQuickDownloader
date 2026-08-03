@@ -1,0 +1,7 @@
+{
+  "videoFolder": "C:\\Users\\YOUR_NAME\\Downloads\\YouTube\\Video",
+  "audioFolder": "C:\\Users\\YOUR_NAME\\Downloads\\YouTube\\Audio",
+  "maxConcurrentJobs": 2,
+  "keepPartials": true,
+  "logging": false
+}

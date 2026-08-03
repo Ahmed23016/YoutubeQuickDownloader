@@ -1,0 +1,2 @@
+import js from "@eslint/js";
+export default [js.configs.recommended,{files:["extension/**/*.js"],languageOptions:{ecmaVersion:2022,sourceType:"module",globals:{browser:"readonly",chrome:"readonly",crypto:"readonly",confirm:"readonly",URL:"readonly",URLSearchParams:"readonly",document:"readonly",location:"readonly",globalThis:"readonly",setTimeout:"readonly",clearTimeout:"readonly",addEventListener:"readonly",MutationObserver:"readonly"}},rules:{"no-unused-vars":["error",{"argsIgnorePattern":"^_"}],"no-constant-binary-expression":"error"}}];

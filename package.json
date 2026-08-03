@@ -1,0 +1,16 @@
+{
+  "name": "youtube-quick-downloader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint extension/src extension/tests",
+    "test": "node --test extension/tests/*.test.js",
+    "test:python": "py -3.11 -m unittest discover -s native/tests -v",
+    "build": "node scripts/build.mjs",
+    "build:firefox": "node scripts/build.mjs firefox",
+    "build:chromium": "node scripts/build.mjs chromium"
+  },
+  "devDependencies": {"@eslint/js": "^9.0.0", "eslint": "^9.0.0", "typescript": "^5.5.0"}
+}
