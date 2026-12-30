@@ -92,7 +92,24 @@ async function resetContextMenu() {
   else api.contextMenus.removeAll(create);
 }
 
+// All extension pages submit patches here so independent saves share one writer.
+let pendingSave = Promise.resolve();
+function save(changes) {
+  const write = pendingSave.then(async () => {
+    const stored = await api.storage.local.get("settings");
+    const current = globalThis.yqdPolicy.normalize(stored.settings);
+    const clipboardConsentVersion = changes.clipboardDetection === true ? 1 : current.clipboardConsentVersion;
+    const settings = globalThis.yqdPolicy.normalize({...current, ...changes, clipboardConsentVersion});
+    await api.storage.local.set({settings});
+    return {settings};
+  });
+  pendingSave = write.then(() => {}, () => {});
+  return write;
+}
+
+let batchActive = false;
 function handle(message) {
+  if (message.type === "SAVE_SETTINGS") return save(message.changes);
   if (message.type === "GET_STATUS") return Promise.resolve({ connected, error: connected ? null : "Downloader not installed" });
   if (message.type === "NATIVE_REQUEST") return request(message.requestType, message.payload || {});
   if (message.type === "OPEN_PROGRESS") { api.tabs.create({ url: api.runtime.getURL("progress/index.html") }); return Promise.resolve({ ok: true }); }
@@ -114,6 +131,8 @@ function handle(message) {
   if (message.type === "BATCH_DOWNLOAD") {
     const urls = [...new Set(Array.isArray(message.urls) ? message.urls : [])];
     if (urls.length > 50) return Promise.reject(new Error("Select at most 50 videos per batch"));
+    if (batchActive) return Promise.reject(new Error("A batch is already being queued"));
+    batchActive = true;
     return api.storage.local.get("settings").then(async result => {
       if (result.settings?.extensionEnabled === false) throw new Error("Page actions disabled");
       const options = defaultOptions(result.settings || {});
@@ -123,7 +142,7 @@ function handle(message) {
         catch (error) { results.push({ url, queued: false, error: error.message }); }
       }
       return { results };
-    });
+    }).finally(() => { batchActive = false; });
   }
   return false;
 }

@@ -86,6 +86,39 @@ with tempfile.TemporaryDirectory() as t:
         assert "downloading" in stages
         if cancel: assert stages[-1] == "cancelled" and "completed" not in stages
         else: assert stages[-1] == "completed" and "retrying" in stages
+    for height, fps in [(240, 60), (360, 30)]:
+        source = p / f"{fps}.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=320x{height}:r={fps}",
+                        "-f", "lavfi", "-i", "sine", "-t", "2", "-c:v", "libx264", "-c:a", "aac",
+                        "-movflags", "+faststart", source], check=True)
+    raw = source.read_bytes()
+    start = raw.index(b"mdat") + 4
+    (p / "header.mp4").write_bytes(raw[:start])
+    (p / "short.mp4").write_bytes(raw[:len(raw)//2])
+    (p / "broken.mp4").write_bytes(raw[:start] + bytes(len(raw)-start))
+    def combined(name, height=360, fps=30):
+        return dict(url=base+name+".mp4", format_id=name, acodec="mp4a.40.2", vcodec="avc1.4d",
+                    height=height, fps=fps)
+    def transfer(case, **options):
+        dest = p / case
+        manager = JobManager(lambda e: None, dict(videoFolder=dest, keepPartials=False, maxConcurrentJobs=1))
+        with patch.object(yt_dlp.YoutubeDL, "extract_info", extract):
+            manager.create("https://www.youtube.com/watch?v=testclip123", dict(outputType="mp4", height=360, **options))
+            manager.executor.shutdown()
+        result = manager.list()[0]
+        print(case, result["status"], result.get("error"), result.get("media"))
+        return result
+    for case in ("header", "short", "broken"):
+        formats = [combined(case)]
+        rejected = transfer(case)
+        assert rejected["status"] == "failed" and not rejected.get("outputPath") and not list((p/case).iterdir())
+        assert rejected["error"] in ("Media is incomplete or unreadable", "Media is shorter than its declared duration")
+    formats = [combined("60", 240, 60), combined("30")]
+    for mode in ("compatible", "best"):
+        for prefer in (True, False):
+            result = transfer(mode+str(prefer), mp4Mode=mode, prefer60fps=prefer)
+            assert result["status"] == "completed"
+            assert (result["media"]["height"], result["media"]["fps"]) == ((240,"60/1") if prefer else (360,"30/1"))
     server.shutdown()
     for src,kind in [('a.webm','mp3'),('c.webm','mp4')]:
         path=p/('wrong.'+kind)

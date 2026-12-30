@@ -10,7 +10,7 @@ export async function getSettings() {
 
 export async function saveSettings(changes) {
   const api = globalThis.browser || globalThis.chrome;
-  const next = globalThis.yqdPolicy.normalize({ ...await getSettings(), ...changes });
-  await api.storage.local.set({settings: next});
-  return next;
+  const response = await api.runtime.sendMessage({type:"SAVE_SETTINGS", changes});
+  if (!response?.settings) throw new Error(response?.requestError || "Could not save settings");
+  return response.settings;
 }

@@ -2,7 +2,15 @@
 
 Windows 10.0 build 26300, Python 3.11.0, Node 24.15.0, npm 11.12.1, yt-dlp 2026.12.12, EJS 0.9.0, FFmpeg and ffprobe 7.1. Application version 0.1.0. No release or remote CI execution.
 
-## Evidence by issue
+## Corrective regression checks
+
+Run the README commands from a clean export on Windows with the py launcher. Run npm audit after npm ci. The uninstall regression redirects registry references and uses a disposable profile. Test both home-relative and absolute destinations, configuration overrides, bad JSON and a malformed later target. Refusal must precede any deletion.
+
+The media script now also truncates a fast-start MP4 at the payload boundary and midway through the file, and corrupts the payload without shortening it. Each real loopback transfer must fail without publication. For both MP4 modes, offer combined 240p60 and 360p30 sources under a 360p ceiling. Expect 240p60 with the preference and 360p30 without it.
+
+The scheduling tests force a terminal event before a queued acknowledgement, interleave a stale list in the Downloads page, and pause on both sides of publication. Cancel a playlist after the first entry and retry it. Verify only the missing entry transfers. Submit another selection during a pending batch and check the rejected URL and its reason. Race independent settings patches and toggle clipboard detection against a synthetic reader, including a late read after disable.
+
+## Original M1 evidence by issue
 
 | Increment | Regression coverage and observation |
 |---|---|

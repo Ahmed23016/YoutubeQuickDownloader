@@ -32,21 +32,17 @@ def choose_height(qualities: list[dict], requested: int | None) -> tuple[int | N
 
 
 def video_format_selector(mode: str, height: int | None, prefer_60fps: bool = False, max_video_bytes: int | None = None) -> str:
-    """Build a yt-dlp selector whose fallbacks relax preferences before accepting a low-resolution combined stream.
-
-    max_video_bytes steps "best available" down to the best stream that fits on disk.
-    """
+    """Prefer high frame rates across both split and combined sources."""
     limit = f"[height<={int(height)}]" if height else ""
-    compatible = ("[ext=mp4][vcodec^=avc1]", "bestaudio[ext=m4a]")
-    anything = ("", "bestaudio")
-    codecs = [compatible, anything] if mode == "compatible" else [anything]
+    video = "[ext=mp4][vcodec^=avc1]" if mode == "compatible" else ""
+    audio = "bestaudio[ext=m4a]" if video else "bestaudio"
+    combined = video + "[acodec^=mp4a]" if video else ""
     sizes = [f"[protocol^=https][filesize<?{int(max_video_bytes)}]", ""] if max_video_bytes else [""]
-    rates = ["[fps>=50]", ""] if prefer_60fps else [""]
-    choices = [f"bestvideo{limit}{size}{rate}{video}+{audio}" for size in sizes for video, audio in codecs for rate in rates]
-    if mode == "compatible":
-        return "/".join([choice for choice in choices if "avc1" in choice] +
-                        [f"best{limit}[ext=mp4][vcodec^=avc1][acodec^=mp4a]"])
-    return "/".join([*choices, f"best{limit}"])
+    choices = []
+    for rate in (["[fps>=50]", ""] if prefer_60fps else [""]):
+        choices.extend(f"bestvideo{limit}{size}{rate}{video}+{audio}" for size in sizes)
+        choices.append(f"best{limit}{rate}{combined}")
+    return "/".join(choices)
 
 
 def audio_format_selector(original: bool = False) -> str:

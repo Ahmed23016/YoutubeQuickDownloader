@@ -45,7 +45,7 @@ function configureMethods() {
     field.checked = Boolean(settings[field.dataset.method]);
     field.onchange = async () => {
       try {
-        settings = await saveSettings({ [field.dataset.method]: field.checked });
+        applySettings(await saveSettings({ [field.dataset.method]: field.checked }));
       } catch {
         field.checked = !field.checked;
         $("methodSaved").textContent = "Could not save this preference";
@@ -65,13 +65,25 @@ function applyMethodVisibility() {
   $("linkTools").hidden = !settings.urlInput && (!settings.clipboardDetection || !copiedUrl);
 }
 
+function applySettings(next) {
+  const changed = settings.clipboardDetection !== next.clipboardDetection;
+  settings = next;
+  configureMethods();
+  if (changed) detectClipboard();
+}
+
+let clipboardVersion = 0;
 async function detectClipboard() {
+  const version = ++clipboardVersion;
+  copiedUrl = undefined;
+  applyMethodVisibility();
   if (!settings.clipboardDetection) return;
   try {
     const text = await globalThis.navigator.clipboard.readText();
+    if (version !== clipboardVersion) return;
     copiedUrl = normalizeYouTubeUrl(text.trim());
     $("clipboard").textContent = "Use copied YouTube link";
-  } catch { copiedUrl = undefined; }
+  } catch { if (version !== clipboardVersion) return; }
   applyMethodVisibility();
 }
 
@@ -117,7 +129,10 @@ async function load() {
   $("originalTab").hidden = !settings.originalAudio;
   setType(globalThis.yqdPolicy.options(settings).outputType);
   configureMethods();
-  await detectClipboard();
+  api.storage.onChanged?.addListener((changes, area) => {
+    if (area === "local" && changes.settings) applySettings(globalThis.yqdPolicy.normalize(changes.settings.newValue));
+  });
+  detectClipboard();
   const initialUrl = await activeUrl();
   if (!loadVersion) await loadMedia(initialUrl);
 }

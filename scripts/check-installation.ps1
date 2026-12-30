@@ -28,7 +28,9 @@ Push-Location $Root
 try {
   & $Python -B -c "from native.app.settings import load_settings; load_settings()"
   if ($LASTEXITCODE) { throw "Invalid companion configuration" }
-  & $Python -B -c "import yt_dlp,yt_dlp_ejs,sys,importlib.metadata as m; assert sys.version_info[:2]==(3,11); assert yt_dlp.version.__version__=='2026.12.12' and m.version('yt-dlp-ejs')=='0.9.0'; print('[OK] Python, yt-dlp and EJS')"
+  & $Python -m pip check
+  if ($LASTEXITCODE) { throw "Inconsistent runtime dependencies" }
+  & $Python -B -c "import yt_dlp,yt_dlp_ejs,sys,importlib.metadata as m; assert sys.version_info[:2]==(3,11); pins=[line.strip().split('==') for line in open('native/requirements.txt') if line.strip()]; assert all(m.version(name.split('[')[0])==version for name,version in pins); print('[OK] Python, yt-dlp and EJS')"
   if ($LASTEXITCODE) { throw "Runtime missing or version mismatch" }
   & $Python -B -c "import subprocess,io; from native.app.protocol import encode_message,read_message; r=subprocess.run(['youtube-quick-downloader-host.cmd'],input=encode_message(dict(type='PING',requestId='check')),capture_output=True,timeout=20,check=True); p=read_message(io.BytesIO(r.stdout)); assert p['type']=='PONG' and p['requestId']=='check'; assert not set(p['versions'].values()) & {'not found','unknown'}; print('[OK] Launcher PONG',p['versions'])"
   if ($LASTEXITCODE) { throw "Launcher, dependency or framed transport failure" }

@@ -17,10 +17,13 @@ test("account for each submitted item and reject oversized batches intact", asyn
   await import("../src/background/index.js");
   const batch = n => listener({type:"BATCH_DOWNLOAD",urls:Array.from({length:n},(_,i)=>"https://www.youtube.com/watch?v="+i)});
   for(const n of [4,50]){
-    const {results}=await batch(n);
+    const pending = batch(n);
+    await assert.rejects(batch(n),/already/);
+    const {results}=await pending;
     assert.equal(results.length,n);
     assert.equal(results.filter(r=>!r.queued).length,1);
     assert.equal(results[2].queued,false);
+    assert.equal(results[2].error,"Rejected");
   }
   await assert.rejects(batch(51),/50/);
   assert.equal(count,54);

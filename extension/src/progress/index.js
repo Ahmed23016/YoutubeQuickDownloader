@@ -2,7 +2,13 @@ const api = globalThis.browser || globalThis.chrome;
 const terminal = ["completed","failed","cancelled","partial"];
 const empty = document.getElementById("empty");
 const list = document.getElementById("jobs");
-let jobs = new Map();
+const jobs = new Map();
+function accept(job, acknowledgement = false) {
+  const prior = jobs.get(job.id);
+  if (prior && (acknowledgement || terminal.includes(prior.status) ||
+      (job.revision ?? 0) < (prior.revision ?? 0))) return;
+  jobs.set(job.id, job);
+}
 let generation = 0;
 
 async function send(requestType, payload = {}) {
@@ -63,16 +69,21 @@ function render() {
       };
     }
     if (!terminal.includes(j.status) && j.status !== "cancelling") action("Cancel","CANCEL_JOB");
-    if (["failed","cancelled"].includes(j.status)) action("Retry","RETRY_JOB");
+    if (["failed","cancelled","partial"].includes(j.status)) action("Retry","RETRY_JOB");
     if (j.outputPath) action("Open folder","OPEN_OUTPUT_FOLDER");
   }
 }
 async function load() {
   const current = ++generation;
+  const before = new Map(jobs);
   try {
     const result = await send("GET_JOBS");
     if (current !== generation) return;
-    jobs = new Map(result.jobs.map(j=>[j.id,j]));
+    const listed = new Set(result.jobs.map(job => job.id));
+    for (const [id, prior] of before) {
+      if (!listed.has(id) && jobs.get(id) === prior) jobs.delete(id);
+    }
+    for (const job of result.jobs) accept(job);
     render();
   } catch(e) { if (current === generation) notice(e.message); }
 }
@@ -86,7 +97,7 @@ api.runtime.onMessage.addListener(e=>{
       notice("Companion disconnected. Jobs may have stopped. Check your destination before retrying.");
     }
   } else if (e.type === "NATIVE_EVENT" && e.message.job) {
-    jobs.set(e.message.job.id,e.message.job);
+    accept(e.message.job, e.message.type === "JOB_CREATED");
     render();
   }
 });

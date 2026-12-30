@@ -24,12 +24,16 @@ class OutputTests(unittest.TestCase):
             ("mp3", "mp3", "h264", "mp3"),
         ]:
             with self.subTest(kind=kind, container=container, video=video, audio=audio):
+                self.path = self.path.with_suffix("." + kind)
+                self.path.write_bytes(b"fixture")
                 streams = [{"codec_type":"audio","codec_name":audio}]
                 if video:
                     streams.append({"codec_type":"video","codec_name":video})
                 data = {"streams":streams, "format":{"format_name":container}}
                 with patch("subprocess.run", return_value=Mock(returncode=0, stdout=json.dumps(data))):
-                    with self.assertRaises(RuntimeError):
+                    reason = ("Expected an MP4" if container != "mp4" else "Compatible MP4") if kind == "mp4" else (
+                        "includes playable video" if video else "Expected MP3")
+                    with self.assertRaisesRegex(RuntimeError, reason):
                         JobManager._verify_output(self.path, kind)
 
     def test_empty_and_absent(self):

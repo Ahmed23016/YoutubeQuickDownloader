@@ -15,10 +15,13 @@ async function load() {
     const changes = {};
     for (const name of Object.keys(settings)) {
       const field = form.elements[name];
-      if (field) changes[name] = field.type === "checkbox" ? field.checked : field.value;
+      if (!field) continue;
+      const value = field.type === "checkbox" ? field.checked : field.value;
+      if (String(value) !== String(settings[name])) changes[name] = value;
     }
     try {
       await saveSettings(changes);
+      Object.assign(settings, changes);
       status.textContent = "Saved";
     } catch { status.textContent = "Could not save settings. Try again."; }
   };

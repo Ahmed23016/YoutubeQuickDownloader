@@ -1,0 +1,52 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+@unittest.skipUnless(os.name == "nt", "Windows uninstall")
+class UninstallTests(unittest.TestCase):
+    def test_preflight(self):
+        for case in ("home", "absolute", "override", "invalid", "wrong_type", "safe"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                local = home / "AppData/Local"
+                root = local / "YouTubeQuickDownloader"
+                media = root / "native/nested"
+                media.mkdir(parents=True)
+                sentinel = media / "keep.mp4"
+                sentinel.write_bytes(b"fixture")
+                launcher = root / "youtube-quick-downloader-host.cmd"
+                launcher.write_text("fixture")
+                if case == "wrong_type":
+                    (root / "manifests").touch()
+                config = home / ".youtube-quick-downloader/config.json"
+                config.parent.mkdir()
+                env = dict(os.environ, USERPROFILE=tmp, LOCALAPPDATA=str(local))
+                env.pop("YQD_CONFIG", None)
+                if case == "override":
+                    config = home / "custom.json"
+                    env["YQD_CONFIG"] = str(config)
+                folder = str(media) if case in ("absolute", "override") else str(Path("~") / media.relative_to(home))
+                if case in ("safe", "wrong_type"):
+                    folder = str(home / "Downloads")
+                config.write_text("{" if case == "invalid" else json.dumps({"audioFolder": folder}))
+                script = home / "scripts/uninstall-windows.ps1"
+                script.parent.mkdir()
+                # Redirect every registry reference to the disposable test tree.
+                source = Path("scripts/uninstall-windows.ps1").read_text()
+                script.write_text(source.replace("HKCU:", "$env:USERPROFILE\\dummy"))
+                shutil.copytree("native/app", home / "native/app", ignore=shutil.ignore_patterns("__pycache__"))
+                result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                         "-File", script, "-KeepConfiguration"], env=env, capture_output=True)
+                self.assertTrue(config.exists())
+                if case == "safe":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(root.exists())
+                else:
+                    self.assertTrue(sentinel.is_file(), case)
+                    self.assertTrue(launcher.exists())
+                    self.assertNotEqual(result.returncode, 0)

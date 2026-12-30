@@ -1,10 +1,41 @@
 import test from "node:test";import assert from "node:assert/strict";import {DEFAULT_SETTINGS,getSettings,saveSettings} from "../src/shared/settings.js";
-test("stored settings merge with defaults",async()=>{let value={settings:{mp3Bitrate:320}};globalThis.browser={storage:{local:{get:async()=>value,set:async next=>{value=next}}}};const settings=await getSettings();assert.equal(settings.mp3Bitrate,320);assert.equal(settings.mp4Mode,DEFAULT_SETTINGS.mp4Mode);await saveSettings({...settings,unknown:"ignored"});assert.equal(value.settings.unknown,undefined)});
+
+let receive;
+const noop = {addListener(){}};
+const local = {};
+globalThis.browser = {
+  storage:{local,onChanged:noop},
+  runtime:{onMessage:{addListener(fn){receive=fn;}},onInstalled:noop,sendMessage:async()=>{},
+    connectNative(){throw new Error("offline");}}
+};
+await import("../src/background/index.js");
+globalThis.browser.runtime.sendMessage = message=>receive(message);
+function setup(settings) {
+  local.get = async()=>({settings});
+  local.set = async next=>{ settings=next.settings; };
+  return ()=>settings;
+}
+
+test("concurrent patches merge, legacy clipboard true requires new consent", async()=>{
+  const read = setup({clipboardDetection:true});
+  assert.equal((await getSettings()).clipboardDetection,false);
+  await Promise.all([saveSettings({thumbnailButtons:false}),saveSettings({notifications:false})]);
+  assert.equal(read().thumbnailButtons,false);
+  assert.equal(read().notifications,false);
+  assert.equal(read().clipboardDetection,false);
+  await saveSettings({clipboardDetection:true});
+  assert.equal((await getSettings()).clipboardDetection,true);
+  await saveSettings({clipboardDetection:false});
+  assert.equal(read().clipboardConsentVersion,0);
+});
+
+test("stored settings merge with defaults",async()=>{const read=setup({mp3Bitrate:320});const settings=await getSettings();assert.equal(settings.mp3Bitrate,320);assert.equal(settings.mp4Mode,DEFAULT_SETTINGS.mp4Mode);await saveSettings({...settings,unknown:"ignored"});assert.equal(read().unknown,undefined)});
 
 test("partial saves preserve disabled methods and migrate typed values", async()=>{
   let settings={thumbnailButtons:false,clipboardDetection:false,mp3Bitrate:"192",defaultQuality:720,mp4Mode:"invalid",useBrowserCookies:"yes"};
-  globalThis.browser={storage:{local:{get:async()=>({settings}),set:async value=>{settings=value.settings;}}}};
+  const read=setup(settings);
   await saveSettings({notifications:false});
+  settings=read();
   assert.equal(settings.notifications,false);
   assert.equal(settings.thumbnailButtons,false);
   assert.equal(settings.clipboardDetection,false);

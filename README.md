@@ -31,6 +31,7 @@ Run the following from the repository root with a dedicated test environment. Bu
 
 ~~~powershell
 npm ci --ignore-scripts
+npm audit
 npm run typecheck
 npm run lint
 npm test

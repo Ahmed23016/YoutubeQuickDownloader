@@ -17,8 +17,8 @@ def config_path() -> Path:
     return Path(os.environ.get("YQD_CONFIG", Path.home() / ".youtube-quick-downloader" / "config.json"))
 
 
-def load_settings() -> dict:
-    path = config_path()
+def load_settings(path: Path | None = None) -> dict:
+    path = path or config_path()
     if not path.exists():
         return dict(DEFAULTS)
     try:
@@ -36,3 +36,26 @@ def load_settings() -> dict:
     if type(settings["keepPartials"]) is not bool:
         raise ValueError("keepPartials must be true or false")
     return settings
+
+
+def validate_uninstall(root: Path) -> None:
+    """Check both the launcher override and the normal configuration before removal."""
+    default = Path.home() / ".youtube-quick-downloader" / "config.json"
+    for path in {config_path(), default}:
+        if not path.is_absolute():
+            raise ValueError("Cannot safely resolve a relative configuration override")
+        try:
+            path.stat()
+        except FileNotFoundError:
+            if path.is_symlink():
+                raise ValueError("Broken configuration link")
+        settings = load_settings(path)
+        for key in ("audioFolder", "videoFolder"):
+            folder = Path(settings[key]).expanduser()
+            if folder.is_relative_to(root) or folder.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Move media out of the installation directory and update settings first")
+
+
+if __name__ == "__main__":
+    import sys
+    validate_uninstall(Path(sys.argv[1]))

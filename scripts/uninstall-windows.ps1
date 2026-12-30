@@ -8,13 +8,43 @@ $Keys = @(
   "HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.youtube_quick_downloader"
 )
 $Config = Join-Path $env:USERPROFILE ".youtube-quick-downloader\config.json"
+$Validator = Join-Path $PSScriptRoot "..\native\app\settings.py"
+& py -3.11 -I -B $Validator $InstallRoot
+if ($LASTEXITCODE -ne 0) { throw "Cannot safely verify download folders. No changes made." }
+
+function Assert-PlainPath($Path, $Directory) {
+  $Item = Get-Item -LiteralPath $Path -Force
+  if ($Item.PSIsContainer -ne $Directory -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "Unexpected link or component type"
+  }
+}
+function Assert-PlainTree($Path) {
+  foreach ($Child in Get-ChildItem -LiteralPath $Path -Force) {
+    if ($Child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected nested link" }
+    if ($Child.PSIsContainer) { Assert-PlainTree $Child.FullName }
+  }
+}
+$Targets = @()
 if (Test-Path -LiteralPath $Config) {
-  $Settings = Get-Content -Raw -Encoding UTF8 -LiteralPath $Config | ConvertFrom-Json
-  foreach ($Folder in @($Settings.videoFolder,$Settings.audioFolder)) {
-    if ($Folder -and ([IO.Path]::GetFullPath($Folder) + "\").StartsWith(($InstallRoot + "\"),[StringComparison]::OrdinalIgnoreCase)) {
-      throw "Move media outside the installation directory and update config.json first"
+  Assert-PlainPath (Split-Path -Parent $Config) $true
+  Assert-PlainPath $Config $false
+}
+if (Test-Path -LiteralPath $InstallRoot) {
+  Assert-PlainPath $InstallRoot $true
+  if ((Resolve-Path -LiteralPath $InstallRoot).Path -ne [IO.Path]::GetFullPath($InstallRoot)) {
+    throw "Unexpected installation directory"
+  }
+  $Launcher = Join-Path $InstallRoot "youtube-quick-downloader-host.cmd"
+  Assert-PlainPath $Launcher $false
+  foreach ($Part in @("native","venv","manifests")) {
+    $Target = Join-Path $InstallRoot $Part
+    if (Test-Path -LiteralPath $Target) {
+      Assert-PlainPath $Target $true
+      Assert-PlainTree $Target
+      $Targets += $Target
     }
   }
+  $Targets += $Launcher
 }
 foreach ($Key in $Keys) {
   if (Test-Path -LiteralPath $Key) {
@@ -24,22 +54,11 @@ foreach ($Key in $Keys) {
     }
   }
 }
-if (Test-Path -LiteralPath $InstallRoot) {
-  $Resolved = (Resolve-Path -LiteralPath $InstallRoot).Path
-  $Expected = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "YouTubeQuickDownloader"))
-  if ($Resolved -ne $Expected) { throw "Refusing to remove unexpected directory: $Resolved" }
-  if ((Get-Item -LiteralPath $Resolved).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link at installation root" }
-  if (-not (Test-Path -LiteralPath (Join-Path $Resolved "youtube-quick-downloader-host.cmd"))) { throw "Cannot identify installation directory" }
-  foreach ($Part in @("native","venv","manifests","youtube-quick-downloader-host.cmd")) {
-    $Target = Join-Path $Resolved $Part
-    if (Test-Path -LiteralPath $Target) {
-      if ((Get-Item -LiteralPath $Target).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link at installed component" }
-      Remove-Item -LiteralPath $Target -Recurse -Force
-    }
-  }
-  if (-not (Get-ChildItem -LiteralPath $Resolved -Force)) { Remove-Item -LiteralPath $Resolved -Force }
+foreach ($Target in $Targets) { Remove-Item -LiteralPath $Target -Recurse -Force }
+if ($Targets.Count -and -not (Get-ChildItem -LiteralPath $InstallRoot -Force)) {
+  Remove-Item -LiteralPath $InstallRoot -Force
 }
 if (-not $KeepConfiguration) {
   if (Test-Path -LiteralPath $Config) { Remove-Item -LiteralPath $Config -Force }
 }
-Write-Host "Native companion removed. Downloaded media was not removed."
+Write-Host "Native companion removed. Configured download folders were protected."

@@ -5,6 +5,7 @@
   let settings = {extensionEnabled:false};
   let hoveredUrl = null;
   let selecting = false;
+  let submitting = false;
   const selected = new Set();
   const enabled = key => settings[key] !== false;
 
@@ -104,9 +105,10 @@
       /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="close"]')).onclick = stopSelecting;
       /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).onclick = async event => {
         const button = /** @type {HTMLButtonElement} */(event.currentTarget);
-        if (!selected.size) return;
+        if (submitting || !selected.size) return;
         if (selected.size > 50) { updateToolbar("Select at most 50 per batch. All selections retained."); return; }
         if (enabled("warnLarge") && !confirm("Queue " + selected.size + " current videos? Sizes unknown. Live streams may run indefinitely.")) return;
+        submitting = true;
         updateToolbar("Queueing…"); button.disabled = true;
         try {
           const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...selected] });
@@ -116,14 +118,19 @@
           document.querySelectorAll(".yqd-thumbnail-select.selected").forEach(item => {
             if (!selected.has(/** @type {HTMLElement} */(item).dataset.url)) item.classList.remove("selected");
           });
-          updateToolbar(accepted.length + " queued, " + selected.size + " still selected");
+          const failures = response.results.filter(item => !item.queued)
+            .map(item => item.url + " — " + (item.error || "Could not queue"));
+          updateToolbar([accepted.length + " queued, " + selected.size + " still selected", ...failures].join(" · "));
         } catch (error) { updateToolbar(error.message || "Could not queue downloads"); }
-        button.disabled = selected.size === 0;
+        finally {
+          submitting = false;
+          button.disabled = selected.size === 0;
+        }
       };
       document.body.append(toolbar);
     }
     toolbar.querySelector("span").textContent = message || `${selected.size} selected`;
-    /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).disabled = selected.size === 0;
+    /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).disabled = submitting || selected.size === 0;
   }
 
   function stopSelecting() {

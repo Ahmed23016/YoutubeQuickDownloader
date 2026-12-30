@@ -28,7 +28,9 @@ globalThis.yqdPolicy = (() => {
       }
     }
     if (!choices.cookieBrowser.includes(raw?.cookieBrowser)) settings.useBrowserCookies = false;
-    return settings;
+    // Earlier releases saved true by default, even on unrelated settings edits.
+    settings.clipboardDetection = settings.clipboardDetection && raw?.clipboardConsentVersion === 1;
+    return {...settings, clipboardConsentVersion: settings.clipboardDetection ? 1 : 0};
   }
   function options(raw) {
     const s = normalize(raw);

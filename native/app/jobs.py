@@ -41,15 +41,16 @@ class JobManager:
         self.settings = settings or load_settings()
         self.jobs: dict[str, dict] = {}
         self.job_options: dict[str, dict] = {}
+        self.verified = {}
         self.cancel_events: dict[str, threading.Event] = {}
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=max(1, min(4, int(self.settings["maxConcurrentJobs"]))))
 
-    def create(self, url: str, options: dict, request_id=None) -> dict:
+    def create(self, url: str, options: dict, request_id=None, *, prior=None) -> dict:
         options = self._validate_options(options)
         normalized = scoped_url(url, options["playlist"])
         job_id = str(uuid.uuid4())
-        job = {"id": job_id, "url": normalized, "outputType": options["outputType"], "status": "queued", "progress": None}
+        job = {"id": job_id, "url": normalized, "outputType": options["outputType"], "status": "queued", "revision": 0, "progress": None}
         with self.lock:
             for existing in self.jobs.values():
                 if request_id and existing.get("startId") == request_id:
@@ -65,6 +66,7 @@ class JobManager:
             self.jobs[job_id] = job
             self.job_options[job_id] = options
             self.cancel_events[job_id] = threading.Event()
+            self.verified[job_id] = dict(prior or {})
             self.executor.submit(self._run, job_id, options)
             return dict(job)
 
@@ -114,6 +116,7 @@ class JobManager:
             if changes.get("title"):
                 changes["title"] = str(changes["title"])[:250]
             job.update(changes)
+            job["revision"] = job.get("revision", 0) + 1
             snapshot = dict(self.jobs[job_id])
             self.emit({"type": "JOB_UPDATE", "job": snapshot})
             if snapshot.get("status") in {"completed","failed"}:
@@ -146,8 +149,7 @@ class JobManager:
                 missing = max(0, (info.get("playlist_count") or 0) - len(entries))
                 self._collection(job_id, options, folder, event, entries + [None] * missing, info.get("title"))
             else:
-                result = self._item(job_id, options, folder, event, job["url"])
-                self._update(job_id, status="completed", progress=100, **result)
+                self._item(job_id, options, folder, event, job["url"])
         except Cancelled:
             self._update(job_id, status="cancelled", error=None)
         except Exception as exc:
@@ -161,7 +163,7 @@ class JobManager:
         for index, entry in enumerate(entries, 1):
             if event.is_set():
                 break
-            self._update(job_id, status="loading-metadata", counts=counts.copy(), item=index)
+            self._update(job_id, status="loading-metadata", counts=counts.copy(), item=index, title=title, error=error, outputPath=first)
             if not entry or not entry.get("id") or (
                     not options.get("useBrowserCookies") and entry.get("availability") in
                     {"private","premium_only","subscriber_only","needs_auth"}):
@@ -169,7 +171,11 @@ class JobManager:
                 continue
             try:
                 url = scoped_url("https://www.youtube.com/watch?v=" + entry["id"], False)
-                result = self._item(job_id, options, folder, event, url, index)
+                prior = self.verified.get(job_id, {}).get((index, url))
+                if prior and self._unchanged(*prior):
+                    result = {"outputPath": str(prior[0])}
+                else:
+                    result = self._item(job_id, options, folder, event, url, index)
                 first = first or result["outputPath"]
                 counts["completed"] += 1
             except Cancelled:
@@ -189,6 +195,15 @@ class JobManager:
         self._update(job_id, status=state, counts=counts, outputPath=first, title=title,
                      progress=100 if state == "completed" else None, error=error)
 
+    @staticmethod
+    def _unchanged(path, previous):
+        try:
+            current = path.lstat()
+        except OSError:
+            return False
+        return (os.path.samestat(previous, current) and previous.st_size == current.st_size
+                and previous.st_mtime_ns == current.st_mtime_ns)
+
     def _item(self, job_id, options, folder, event, url, index=None):
         if event.is_set():
             raise Cancelled()
@@ -198,19 +213,34 @@ class JobManager:
         try:
             result = self._transfer(job_id, options, stage, event, url, index)
             source = Path(result["outputPath"])
-            if event.is_set():
-                raise Cancelled()
             target = folder / source.name
-            try:
-                # Windows rename fails atomically on collision. Never replace a user's file.
-                if os.name == "nt":
-                    source.rename(target)
+            signature = source.stat()
+            # Cancellation, non-replacing publication and the visible outcome share one lock.
+            with self.lock:
+                if event.is_set():
+                    raise Cancelled()
+                try:
+                    if os.name == "nt":
+                        source.rename(target)
+                    else:
+                        os.link(source, target)
+                except FileExistsError as exc:
+                    raise FileExistsError("Output already exists. Move it before retrying") from exc
+                published = True
+                result = {**result, "outputPath": str(target)}
+                if index is None:
+                    self._update(job_id, status="completed", progress=100, **result)
                 else:
-                    os.link(source, target)
-            except FileExistsError as exc:
-                raise FileExistsError("Output already exists. Move it before retrying") from exc
-            published = True
-            return {**result, "outputPath": str(target)}
+                    self.verified[job_id][index, url] = (target, signature)
+                    job = self.jobs[job_id]
+                    counts = dict(job["counts"])
+                    counts["completed"] += 1
+                    state = "loading-metadata"
+                    if index == counts["total"]:
+                        state = "completed" if counts["completed"] == index else "partial"
+                    self._update(job_id, status=state, counts=counts, outputPath=job.get("outputPath") or str(target),
+                                 progress=100 if state == "completed" else None)
+                return result
         finally:
             if published or not self.settings["keepPartials"] or not any(stage.iterdir()):
                 shutil.rmtree(stage, ignore_errors=True)
@@ -344,9 +374,9 @@ class JobManager:
     def retry(self, job_id: str, request_id=None) -> dict:
         with self.lock:
             old = self.jobs.get(job_id)
-            if not old or old["status"] not in {"failed", "cancelled"}:
+            if not old or old["status"] not in {"failed", "cancelled", "partial"}:
                 raise ValueError("Job cannot be retried")
-            return self.create(old["url"], self.job_options[job_id], request_id)
+            return self.create(old["url"], self.job_options[job_id], request_id, prior=self.verified[job_id])
 
     def list(self) -> list[dict]:
         with self.lock:
@@ -355,6 +385,7 @@ class JobManager:
     def remove_completed(self) -> None:
         with self.lock:
             for key in [key for key, job in self.jobs.items() if job["status"] in {"completed", "partial", "failed", "cancelled"}]:
+                self.verified.pop(key, None)
                 self.jobs.pop(key, None); self.job_options.pop(key, None); self.cancel_events.pop(key, None)
 
     @staticmethod
@@ -387,7 +418,7 @@ class JobManager:
         if not path.is_file() or path.stat().st_size == 0:
             raise OutputError("Final output file was not created")
         result = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=format_name:format_tags=major_brand:stream=codec_type,codec_name,height,avg_frame_rate,bit_rate:stream_disposition=attached_pic", "-of", "json", str(path)],
+            ["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration:format_tags=major_brand:stream=codec_type,codec_name,height,avg_frame_rate,bit_rate:stream_disposition=attached_pic", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=120, check=False, shell=False,
         )
         if result.returncode != 0:
@@ -425,6 +456,24 @@ class JobManager:
             container, codecs = allowed.get(suffix, (None, set()))
             if container not in containers or audio_codec not in codecs:
                 raise OutputError("Unsupported original audio representation")
+        # Decode once to a null sink. Stream declarations alone survive loss of the payload.
+        maps = ["-map", "0:a:0"]
+        if playable_video:
+            maps += ["-map", "0:V:0"]
+        duration = float(fmt.get("duration") or 0)
+        decoded = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
+             "-threads", "4", "-i", str(path), *maps, "-abort_on", "empty_output_stream",
+             "-progress", "pipe:1", "-nostats", "-f", "null", "-"],
+            capture_output=True, timeout=max(120, duration * 2), check=False,
+        )
+        if decoded.returncode or decoded.stderr:
+            raise OutputError("Media is incomplete or unreadable")
+        if duration:
+            times = [int(line[12:]) for line in decoded.stdout.splitlines()
+                     if line.startswith(b"out_time_us=") and line[12:].isdigit()]
+            if not times or max(times) / 1_000_000 + 0.1 < duration:
+                raise OutputError("Media is shorter than its declared duration")
         return {"audio": audio_codec, "video": video_codec, "container": suffix[1:],
                 "height": playable_video[0].get("height") if playable_video else None,
                 "fps": playable_video[0].get("avg_frame_rate") if playable_video else None,
