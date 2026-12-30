@@ -1,9 +1,10 @@
 import { normalizeYouTubeUrl, pageType } from "../shared/urls.js";
-import { getSettings } from "../shared/settings.js";
+import { getSettings, saveSettings } from "../shared/settings.js";
 
 const api = globalThis.browser || globalThis.chrome;
-let url, metadata, settings;
+let url, metadata, settings, copiedUrl;
 let outputType = "mp4";
+let loadVersion = 0;
 /** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 const send = (requestType, payload = {}) => api.runtime.sendMessage({ type: "NATIVE_REQUEST", requestType, payload });
@@ -28,6 +29,67 @@ async function activeUrl() {
   return tab?.url;
 }
 
+function configureMethods() {
+  document.querySelectorAll("input[data-method]").forEach(input => {
+    const field = /** @type {HTMLInputElement} */(input);
+    field.checked = Boolean(settings[field.dataset.method]);
+    field.onchange = async () => {
+      settings = await saveSettings({ ...settings, [field.dataset.method]: field.checked });
+      applyMethodVisibility();
+      $("methodSaved").textContent = "Saved";
+      setTimeout(() => { $("methodSaved").textContent = ""; }, 1200);
+    };
+  });
+  applyMethodVisibility();
+}
+
+function applyMethodVisibility() {
+  $("urlForm").hidden = !settings.urlInput;
+  $("clipboard").hidden = !settings.clipboardDetection || !copiedUrl;
+  $("linkTools").hidden = !settings.urlInput && (!settings.clipboardDetection || !copiedUrl);
+}
+
+async function detectClipboard() {
+  if (!settings.clipboardDetection) return;
+  try {
+    const text = await globalThis.navigator.clipboard.readText();
+    copiedUrl = normalizeYouTubeUrl(text.trim());
+    $("clipboard").textContent = "Use copied YouTube link";
+  } catch { copiedUrl = undefined; }
+  applyMethodVisibility();
+}
+
+function showLoading() {
+  metadata = undefined;
+  $("unsupported").hidden = true;
+  $("media").hidden = true;
+  $("loading").hidden = false;
+}
+
+async function loadMedia(input) {
+  const version = ++loadVersion;
+  showLoading();
+  try { url = normalizeYouTubeUrl(input); }
+  catch {
+    if (version !== loadVersion) return;
+    $("loading").hidden = true; $("unsupported").hidden = false;
+    nativeStatus(false, "Unsupported YouTube link");
+    return;
+  }
+  $("urlInput").value = url;
+  try {
+    const pong = await send("PING");
+    if (version !== loadVersion) return;
+    nativeStatus(true, `Downloader connected · yt-dlp ${pong.versions.ytDlp}`);
+    const response = await send("GET_METADATA", { url, useBrowserCookies: settings.useBrowserCookies, cookieBrowser: settings.cookieBrowser });
+    if (version === loadVersion) render(response.data);
+  } catch (error) {
+    if (version !== loadVersion) return;
+    $("loading").hidden = true; $("unsupported").hidden = false;
+    nativeStatus(false, error.message.includes("host") ? "Downloader not installed" : error.message);
+  }
+}
+
 async function load() {
   settings = await getSettings();
   $("mp4Mode").value = settings.mp4Mode;
@@ -35,21 +97,13 @@ async function load() {
   $("thumbnailCover").checked = settings.embedThumbnail;
   $("originalTab").hidden = !settings.originalAudio;
   setType(settings.defaultOutputType === "original-audio" && !settings.originalAudio ? "mp4" : settings.defaultOutputType);
-  try { url = normalizeYouTubeUrl(await activeUrl()); }
-  catch { $("loading").hidden = true; $("unsupported").hidden = false; nativeStatus(false, "Unsupported YouTube page"); return; }
-  try {
-    const pong = await send("PING");
-    nativeStatus(true, `Downloader connected · yt-dlp ${pong.versions.ytDlp}`);
-    const response = await send("GET_METADATA", { url, useBrowserCookies: settings.useBrowserCookies, cookieBrowser: settings.cookieBrowser });
-    render(response.data);
-  } catch (error) {
-    $("loading").hidden = true; $("unsupported").hidden = false;
-    nativeStatus(false, error.message.includes("host") ? "Downloader not installed" : error.message);
-  }
+  configureMethods();
+  await detectClipboard();
+  await loadMedia(await activeUrl());
 }
 
 function render(data) {
-  metadata = data; $("loading").hidden = true; $("media").hidden = false;
+  metadata = data; $("loading").hidden = true; $("unsupported").hidden = true; $("media").hidden = false;
   $("thumbnail").src = data.thumbnail || "../icons/icon-96.svg";
   $("title").textContent = data.title || "Untitled"; $("byline").textContent = data.channel || "Unknown channel";
   $("facts").innerHTML = [duration(data.duration), pageType(url), data.id && `ID ${data.id}`, data.isLive && "Live", data.playlist && `${data.playlistCount ?? "?"} items`]
@@ -60,6 +114,7 @@ function render(data) {
   $("playlistOptions").hidden = !data.playlist;
   if (data.playlist) $("playlist").value = settings.playlistDefault === "all" ? "true" : "false";
   $("liveWarning").hidden = !data.isLive; $("message").textContent = "Ready to download";
+  $("download").disabled = false;
 }
 
 function escapeHtml(value) { const node = document.createElement("div"); node.textContent = String(value); return node.innerHTML; }
@@ -70,6 +125,8 @@ function setType(type) {
 }
 
 document.querySelectorAll("button[data-type]").forEach(button => /** @type {HTMLButtonElement} */(button).onclick = () => setType(/** @type {HTMLElement} */(button).dataset.type));
+$("urlForm").onsubmit = event => { event.preventDefault(); loadMedia($("urlInput").value.trim()); };
+$("clipboard").onclick = () => copiedUrl && loadMedia(copiedUrl);
 $("download").onclick = async () => {
   if (metadata?.isLive && settings.warnLarge && !confirm("Active livestream downloads may run indefinitely and create a very large file. Continue?")) return;
   $("download").disabled = true; $("message").textContent = "Creating download job…";

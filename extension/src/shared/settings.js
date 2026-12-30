@@ -1,10 +1,12 @@
 export const DEFAULT_SETTINGS = Object.freeze({
   extensionEnabled: true, downloadButton: true, quickDownload: false, notifications: true, theme: "system",
-  defaultOutputType: "mp4", defaultQuality: "best", mp4Mode: "compatible", prefer60fps: false,
-  preferHdr: false, allowTranscoding: true, warnLarge: true, mp3Bitrate: 192, embedThumbnail: true,
+  defaultOutputType: "mp4", defaultQuality: "best", mp4Mode: "best", prefer60fps: false,
+  preferHdr: false, allowTranscoding: true, warnLarge: true, mp3Bitrate: 320, embedThumbnail: true,
   embedMetadata: true, originalAudio: true, playlistDefault: "current", createPlaylistFolder: true,
   addPlaylistIndex: true, skipUnavailable: true, useBrowserCookies: false, cookieBrowser: "firefox",
   maxConcurrentJobs: 2, keepPartials: true, retryCount: 2, logging: false, updateChecks: true,
+  thumbnailButtons: true, contextMenu: true, urlInput: true, clipboardDetection: true,
+  keyboardShortcut: true, selectionMode: true,
 });
 
 export async function getSettings() {

@@ -6,6 +6,7 @@ let reconnectTimer = null;
 const pending = new Map();
 let jobs = {};
 const quickClicks = new Map();
+const CONTEXT_MENU_ID = "yqd-download-link";
 
 function broadcast(message) { api.runtime.sendMessage(message).catch?.(() => {}); }
 
@@ -49,6 +50,34 @@ function request(type, payload) {
   });
 }
 
+function defaultOptions(settings) {
+  return {
+    outputType: settings.defaultOutputType || "mp4", height: settings.defaultQuality === "best" ? null : settings.defaultQuality,
+    mp4Mode: settings.mp4Mode || "best", prefer60fps: Boolean(settings.prefer60fps), bitrate: settings.mp3Bitrate || 320,
+    embedThumbnail: settings.embedThumbnail !== false, embedMetadata: settings.embedMetadata !== false,
+    useBrowserCookies: Boolean(settings.useBrowserCookies), cookieBrowser: settings.cookieBrowser || "firefox",
+  };
+}
+
+function openDownloadUi(url) {
+  api.storage.session?.set({ selectedUrl: url });
+  const action = api.action || api.browserAction;
+  if (action?.openPopup) action.openPopup().catch?.(() => api.tabs.create({ url: api.runtime.getURL(`popup/index.html?url=${encodeURIComponent(url)}`) }));
+  else api.tabs.create({ url: api.runtime.getURL(`popup/index.html?url=${encodeURIComponent(url)}`) });
+}
+
+async function resetContextMenu() {
+  if (!api.contextMenus) return;
+  const create = async () => {
+    const result = await api.storage.local.get("settings");
+    const settings = result.settings || {};
+    if (settings.extensionEnabled === false || settings.contextMenu === false) return;
+    api.contextMenus.create({ id: CONTEXT_MENU_ID, title: "Download with YouTube Quick Downloader", contexts: ["link"], targetUrlPatterns: ["https://www.youtube.com/*", "https://music.youtube.com/*", "https://youtu.be/*"] });
+  };
+  if (globalThis.browser) await api.contextMenus.removeAll().then(create);
+  else api.contextMenus.removeAll(create);
+}
+
 api.runtime.onMessage.addListener((message, _sender) => {
   if (message.type === "GET_STATUS") return Promise.resolve({ connected, jobs, error: connected ? null : "Downloader not installed" });
   if (message.type === "NATIVE_REQUEST") return request(message.requestType, message.payload || {});
@@ -62,20 +91,29 @@ api.runtime.onMessage.addListener((message, _sender) => {
         const now = Date.now(), previous = quickClicks.get(message.url) || 0;
         if (now - previous < 2000) return { ok: false, reason: "Duplicate click ignored" };
         quickClicks.set(message.url, now);
-        return request("START_DOWNLOAD", { url: message.url, options: {
-          outputType: settings.defaultOutputType || "mp4", height: settings.defaultQuality === "best" ? null : settings.defaultQuality,
-          mp4Mode: settings.mp4Mode || "compatible", bitrate: settings.mp3Bitrate || 192,
-          embedThumbnail: settings.embedThumbnail !== false, embedMetadata: settings.embedMetadata !== false,
-          useBrowserCookies: Boolean(settings.useBrowserCookies), cookieBrowser: settings.cookieBrowser || "firefox",
-        }});
+        return request("START_DOWNLOAD", { url: message.url, options: defaultOptions(settings) });
       });
     }
-    api.storage.session?.set({ selectedUrl: message.url });
-    if (api.action?.openPopup) api.action.openPopup().catch(() => api.tabs.create({ url: api.runtime.getURL(`popup/index.html?url=${encodeURIComponent(message.url)}`) }));
+    openDownloadUi(message.url);
     return Promise.resolve({ ok: true });
+  }
+  if (message.type === "BATCH_DOWNLOAD") {
+    const urls = [...new Set(Array.isArray(message.urls) ? message.urls : [])].slice(0, 50);
+    return api.storage.local.get("settings").then(async result => {
+      const options = defaultOptions(result.settings || {});
+      let queued = 0, failed = 0;
+      for (const url of urls) {
+        try { await request("START_DOWNLOAD", { url, options }); queued += 1; }
+        catch { failed += 1; }
+      }
+      return { queued, failed };
+    });
   }
   return false;
 });
 
-api.runtime.onInstalled.addListener(connect);
+api.contextMenus?.onClicked.addListener(info => { if (info.menuItemId === CONTEXT_MENU_ID && info.linkUrl) openDownloadUi(info.linkUrl); });
+api.storage.onChanged.addListener(changes => { if (changes.settings) resetContextMenu(); });
+api.runtime.onInstalled.addListener(() => { connect(); resetContextMenu(); });
+resetContextMenu();
 connect();

@@ -18,11 +18,16 @@ $VersionText = & py -3.11 --version 2>&1
 if ($LASTEXITCODE -ne 0) { throw "Python 3.11 or newer is required." }
 foreach ($Tool in @("ffmpeg", "ffprobe")) { if (-not (Get-Command $Tool -ErrorAction SilentlyContinue)) { throw "$Tool not found on PATH. Install FFmpeg before continuing." } }
 New-Item -ItemType Directory -Force -Path $InstallRoot, $ManifestRoot | Out-Null
-Copy-Item -LiteralPath $NativeSource -Destination (Join-Path $InstallRoot "native") -Recurse -Force
+if (-not (Get-Command deno, node, bun, qjs -ErrorAction SilentlyContinue)) { Write-Warning "No JavaScript runtime found. Larger YouTube downloads will fail with HTTP 403 until Node.js 22+ or Deno is installed." }
+# Copy the contents: copying the folder onto an existing install nests it as native\native and leaves old code running.
+$NativeTarget = Join-Path $InstallRoot "native"
+New-Item -ItemType Directory -Force -Path $NativeTarget | Out-Null
+Copy-Item -Path (Join-Path $NativeSource "*") -Destination $NativeTarget -Recurse -Force
 & py -3.11 -m venv $Venv
 $VenvPython = Join-Path $Venv "Scripts\python.exe"
 & $VenvPython -m pip install --disable-pip-version-check --upgrade pip
 & $VenvPython -m pip install --disable-pip-version-check -r (Join-Path $InstallRoot "native\requirements.txt")
+if ($LASTEXITCODE -ne 0) { throw "Installing yt-dlp failed. Close the browser so the companion is not in use, then try again." }
 $Launcher = Join-Path $InstallRoot "youtube-quick-downloader-host.cmd"
 $LauncherBody = "@echo off`r`nset PYTHONPATH=$InstallRoot`r`n`"$VenvPython`" -m native.app.main`r`n"
 Set-Content -LiteralPath $Launcher -Value $LauncherBody -Encoding ASCII

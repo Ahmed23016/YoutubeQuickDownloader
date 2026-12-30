@@ -1,24 +1,150 @@
 (() => {
   const api = globalThis.browser || globalThis.chrome;
+  const LINK_SELECTOR = 'a#thumbnail[href],a.yt-lockup-view-model__content-image[href],a.reel-item-endpoint[href]';
   let lastUrl = "";
-  let extensionEnabled = true, buttonEnabled = true;
-  function supported() { return /^(www\.|music\.)?youtube\.com$/.test(location.hostname) && (/^\/(watch|shorts\/|live\/|playlist)/.test(location.pathname)); }
-  function inject() {
-    if (!extensionEnabled || !buttonEnabled || !supported() || document.getElementById("yqd-download-button")) return;
+  let settings = {};
+  let hoveredUrl = null;
+  let selecting = false;
+  const selected = new Set();
+  const enabled = key => settings[key] !== false;
+
+  function supportedPage() {
+    return /^(www\.|music\.)?youtube\.com$/.test(location.hostname) && (/^\/(watch|shorts\/|live\/|playlist)/.test(location.pathname));
+  }
+
+  function videoUrl(value) {
+    try {
+      const parsed = new URL(value, location.origin);
+      if (!/^(www\.|music\.)?youtube\.com$/.test(parsed.hostname)) return null;
+      if (parsed.pathname === "/watch" && parsed.searchParams.get("v")) return parsed.href;
+      if (/^\/(shorts|live)\/[^/]+/.test(parsed.pathname)) return parsed.href;
+      if (parsed.pathname === "/playlist" && parsed.searchParams.get("list")) return parsed.href;
+    } catch { /* Ignore malformed page links. */ }
+    return null;
+  }
+
+  function sendDownload(url, quick = false) {
+    return api.runtime.sendMessage({ type: "CONTENT_DOWNLOAD", url, quick });
+  }
+
+  function injectWatchButton() {
+    if (!enabled("extensionEnabled") || !enabled("downloadButton") || !supportedPage() || document.getElementById("yqd-download-button")) return;
     const target = document.querySelector("#top-level-buttons-computed") || document.querySelector("#actions") || document.querySelector("ytd-menu-renderer");
     if (!target) return;
     const button = document.createElement("button");
     button.id = "yqd-download-button"; button.type = "button"; button.title = "Open YouTube Quick Downloader";
-    button.innerHTML = '<span aria-hidden="true">&#8681;</span><span>Download</span>';
+    button.innerHTML = '<span aria-hidden="true">⇩</span><span>Download</span>';
     button.addEventListener("click", event => {
       event.preventDefault(); event.stopPropagation();
-      api.runtime.sendMessage({ type: "CONTENT_DOWNLOAD", url: location.href, quick: event.ctrlKey && event.shiftKey });
+      sendDownload(location.href, event.ctrlKey && event.shiftKey);
     });
     target.prepend(button);
   }
-  function tick() { if (lastUrl !== location.href) { lastUrl = location.href; document.getElementById("yqd-download-button")?.remove(); } inject(); }
+
+  function decorateThumbnails() {
+    if (!enabled("extensionEnabled") || (!enabled("thumbnailButtons") && !enabled("selectionMode"))) return;
+    document.querySelectorAll(LINK_SELECTOR).forEach(node => {
+      const anchor = /** @type {HTMLAnchorElement} */(node);
+      const url = videoUrl(anchor.href);
+      if (!url || anchor.dataset.yqdDecorated) return;
+      anchor.dataset.yqdDecorated = "true";
+      const holder = anchor.parentElement;
+      if (!holder) return;
+      holder.classList.add("yqd-thumbnail-holder");
+      if (enabled("thumbnailButtons")) {
+        const button = document.createElement("button");
+        button.className = "yqd-thumbnail-download"; button.type = "button";
+        button.title = "Download without opening this video"; button.setAttribute("aria-label", "Download video"); button.textContent = "⇩";
+        button.onclick = event => {
+          event.preventDefault(); event.stopPropagation();
+          sendDownload(url, event.ctrlKey && event.shiftKey);
+        };
+        holder.append(button);
+      }
+      if (enabled("selectionMode")) {
+        const pick = document.createElement("button");
+        pick.className = "yqd-thumbnail-select"; pick.type = "button"; pick.hidden = !selecting;
+        pick.title = "Select video"; pick.setAttribute("aria-label", "Select video"); pick.textContent = "✓";
+        pick.onclick = event => {
+          event.preventDefault(); event.stopPropagation();
+          if (selected.has(url)) { selected.delete(url); pick.classList.remove("selected"); }
+          else { selected.add(url); pick.classList.add("selected"); }
+          updateToolbar();
+        };
+        holder.append(pick);
+      }
+    });
+  }
+
+  function ensureSelectionLauncher() {
+    let launcher = /** @type {HTMLButtonElement|null} */(document.getElementById("yqd-selection-launcher"));
+    if (!enabled("extensionEnabled") || !enabled("selectionMode")) { launcher?.remove(); stopSelecting(); return; }
+    if (launcher) return;
+    launcher = document.createElement("button");
+    launcher.id = "yqd-selection-launcher"; launcher.type = "button"; launcher.textContent = "Select videos";
+    launcher.onclick = () => { selecting = true; launcher.hidden = true; document.querySelectorAll(".yqd-thumbnail-select").forEach(item => { /** @type {HTMLElement} */(item).hidden = false; }); updateToolbar(); };
+    document.body.append(launcher);
+  }
+
+  function updateToolbar(message) {
+    let toolbar = document.getElementById("yqd-selection-toolbar");
+    if (!selecting) { toolbar?.remove(); return; }
+    if (!toolbar) {
+      toolbar = document.createElement("div"); toolbar.id = "yqd-selection-toolbar";
+      toolbar.innerHTML = '<span></span><button type="button" data-action="download">Download selected</button><button type="button" data-action="close">Done</button>';
+      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="close"]')).onclick = stopSelecting;
+      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).onclick = async event => {
+        const button = /** @type {HTMLButtonElement} */(event.currentTarget);
+        if (!selected.size) return;
+        button.disabled = true; updateToolbar("Queueing…");
+        try {
+          const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...selected] });
+          updateToolbar(`${response.queued} queued${response.failed ? `, ${response.failed} failed` : ""}`);
+          selected.clear(); document.querySelectorAll(".yqd-thumbnail-select.selected").forEach(item => item.classList.remove("selected"));
+        } catch (error) { updateToolbar(error.message || "Could not queue downloads"); }
+        button.disabled = false;
+      };
+      document.body.append(toolbar);
+    }
+    toolbar.querySelector("span").textContent = message || `${selected.size} selected`;
+    /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).disabled = selected.size === 0;
+  }
+
+  function stopSelecting() {
+    selecting = false; selected.clear();
+    document.getElementById("yqd-selection-toolbar")?.remove();
+    const launcher = document.getElementById("yqd-selection-launcher"); if (launcher) launcher.hidden = false;
+    document.querySelectorAll(".yqd-thumbnail-select").forEach(item => { /** @type {HTMLElement} */(item).hidden = true; item.classList.remove("selected"); });
+  }
+
+  function cleanupDecorations() {
+    document.querySelectorAll(".yqd-thumbnail-download,.yqd-thumbnail-select").forEach(item => item.remove());
+    document.querySelectorAll("[data-yqd-decorated]").forEach(item => { delete /** @type {HTMLElement} */(item).dataset.yqdDecorated; });
+    document.querySelectorAll(".yqd-thumbnail-holder").forEach(item => item.classList.remove("yqd-thumbnail-holder"));
+  }
+
+  function tick() {
+    if (lastUrl !== location.href) { lastUrl = location.href; document.getElementById("yqd-download-button")?.remove(); }
+    injectWatchButton(); decorateThumbnails(); ensureSelectionLauncher();
+  }
+
+  document.addEventListener("mouseover", event => {
+    const anchor = /** @type {HTMLElement} */(event.target)?.closest?.("a[href]");
+    hoveredUrl = anchor ? videoUrl(/** @type {HTMLAnchorElement} */(anchor).href) : null;
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (!enabled("extensionEnabled") || !enabled("keyboardShortcut") || event.key.toLowerCase() !== "d" || !event.altKey || !event.shiftKey || !hoveredUrl) return;
+    event.preventDefault(); event.stopPropagation(); sendDownload(hoveredUrl);
+  }, true);
+
   new MutationObserver(tick).observe(document.documentElement, { childList: true, subtree: true });
-  api.storage.local.get("settings").then(result => { const settings=/** @type {any} */(result.settings||{}); extensionEnabled=settings.extensionEnabled!==false; buttonEnabled=settings.downloadButton!==false; tick(); });
-  api.storage.onChanged.addListener(changes => { if (!changes.settings) return; const settings=changes.settings.newValue||{}; extensionEnabled=settings.extensionEnabled!==false; buttonEnabled=settings.downloadButton!==false; if (!extensionEnabled||!buttonEnabled) document.getElementById("yqd-download-button")?.remove(); else tick(); });
+  api.storage.local.get("settings").then(result => { settings = result.settings || {}; tick(); });
+  api.storage.onChanged.addListener(changes => {
+    if (!changes.settings) return;
+    settings = changes.settings.newValue || {};
+    cleanupDecorations();
+    if (!enabled("extensionEnabled") || !enabled("downloadButton")) document.getElementById("yqd-download-button")?.remove();
+    tick();
+  });
   addEventListener("yt-navigate-finish", tick); tick();
 })();

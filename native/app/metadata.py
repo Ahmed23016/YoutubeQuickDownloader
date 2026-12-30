@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from .formats import available_qualities
 from .security import SUPPORTED_BROWSERS, normalize_youtube_url
+from .ytdlp import base_options
 
 
 def extract_metadata(url: str, use_cookies: bool = False, cookie_browser: str | None = None) -> dict:
     import yt_dlp
 
     normalized = normalize_youtube_url(url)
-    options: dict = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": False}
+    options: dict = {**base_options(), "skip_download": True, "extract_flat": False}
     if use_cookies:
         if cookie_browser not in SUPPORTED_BROWSERS:
             raise ValueError("Unsupported cookie browser")

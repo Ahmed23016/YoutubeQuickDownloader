@@ -1,8 +1,8 @@
-import json, unittest
+import json, threading, unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
-from native.app.jobs import JobManager
+from native.app.jobs import Cancelled, InsufficientSpace, JobManager
 
 
 class JobTests(unittest.TestCase):
@@ -29,3 +29,30 @@ class JobTests(unittest.TestCase):
             path=Path(folder)/"out.mp3"; path.write_bytes(b"media")
             response=Mock(returncode=0, stdout=json.dumps({"streams":[{"codec_type":"audio"},{"codec_type":"video","disposition":{"attached_pic":1}}]}))
             with patch("native.app.jobs.subprocess.run", return_value=response): JobManager._verify_output(path,"mp3")
+
+    def test_retries_403_then_succeeds(self):
+        ydl=Mock(); ydl.extract_info.side_effect=[Exception("HTTP Error 403: Forbidden"), {"id":"x"}]
+        event=Mock(); event.is_set.return_value=False
+        self.assertEqual(JobManager._download(ydl,"u",event), {"id":"x"}); self.assertEqual(ydl.extract_info.call_count,2)
+
+    def test_does_not_retry_other_errors_or_cancelled_jobs(self):
+        ydl=Mock(); ydl.extract_info.side_effect=Exception("Private video")
+        with self.assertRaisesRegex(Exception,"Private"): JobManager._download(ydl,"u",threading.Event())
+        self.assertEqual(ydl.extract_info.call_count,1)
+        event=threading.Event(); event.set()
+        with self.assertRaises(Cancelled): JobManager._download(ydl,"u",event)
+
+    def test_space_check_counts_merge_and_existing_partials(self):
+        info={"id":"abc","requested_formats":[{"filesize":60},{"filesize":40}]}
+        with TemporaryDirectory() as folder, patch("native.app.jobs.shutil.disk_usage", return_value=Mock(free=150)):
+            with self.assertRaises(InsufficientSpace): JobManager._check_space(Path(folder),info)
+            (Path(folder)/"t [abc].f1.mp4.part").write_bytes(b"x"*50)
+            JobManager._check_space(Path(folder),info)
+
+    def test_retry_keeps_quality_options(self):
+        manager=JobManager(lambda _: None, {"videoFolder":".","audioFolder":".","maxConcurrentJobs":1,"keepPartials":True})
+        with patch.object(manager.executor,"submit"):
+            job=manager.create("https://www.youtube.com/watch?v=abc",{"outputType":"mp4","height":1440,"mp4Mode":"best"})
+            manager.jobs[job["id"]]["status"]="failed"
+            again=manager.retry(job["id"])
+        self.assertEqual(manager.job_options[again["id"]]["height"],1440); self.assertEqual(manager.job_options[again["id"]]["mp4Mode"],"best")

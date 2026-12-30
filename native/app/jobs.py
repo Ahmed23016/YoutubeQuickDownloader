@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import glob
 import os
 import json
+import shutil
 import subprocess
 import threading
 import uuid
@@ -12,9 +14,18 @@ from typing import Callable
 from .formats import audio_format_selector, video_format_selector
 from .security import SUPPORTED_BROWSERS, normalize_youtube_url, sanitize_filename
 from .settings import load_settings
+from .ytdlp import base_options
+
+DISK_RESERVE = 1024 ** 3
+AUDIO_ALLOWANCE = 512 * 1024 ** 2
+MAX_ATTEMPTS = 4
 
 
 class Cancelled(Exception):
+    pass
+
+
+class InsufficientSpace(Exception):
     pass
 
 
@@ -23,6 +34,7 @@ class JobManager:
         self.emit = emit
         self.settings = settings or load_settings()
         self.jobs: dict[str, dict] = {}
+        self.job_options: dict[str, dict] = {}
         self.cancel_events: dict[str, threading.Event] = {}
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=max(1, min(4, int(self.settings["maxConcurrentJobs"]))))
@@ -34,6 +46,7 @@ class JobManager:
         job = {"id": job_id, "url": normalized, "outputType": options["outputType"], "status": "queued", "progress": None}
         with self.lock:
             self.jobs[job_id] = job
+            self.job_options[job_id] = options
             self.cancel_events[job_id] = threading.Event()
         self.executor.submit(self._run, job_id, options)
         return dict(job)
@@ -79,7 +92,7 @@ class JobManager:
                 "outtmpl": str(folder / template), "noplaylist": not options["playlist"], "continuedl": True,
                 "nopart": not self.settings["keepPartials"], "progress_hooks": [lambda data: self._progress(job_id, event, data)],
                 "postprocessor_hooks": [lambda data: self._postprocess(job_id, event, data)], "windowsfilenames": True,
-                "quiet": True, "no_warnings": True, "noprogress": True,
+                **base_options(), "noprogress": True,
                 "ignoreerrors": "only_download" if options["playlist"] else False,
             }
             if options["useBrowserCookies"]:
@@ -87,7 +100,9 @@ class JobManager:
             if options["liveFromStart"]:
                 ydl_options["live_from_start"] = True
             if output_type == "mp4":
-                ydl_options.update({"format": video_format_selector(options["mp4Mode"], options["height"], options["prefer60fps"]), "merge_output_format": "mp4"})
+                # Merging needs room for the source streams and the merged file at the same time.
+                budget = None if options["height"] else max(1, (shutil.disk_usage(folder).free - DISK_RESERVE) // 2 - AUDIO_ALLOWANCE)
+                ydl_options.update({"format": video_format_selector(options["mp4Mode"], options["height"], options["prefer60fps"], budget), "merge_output_format": "mp4"})
             elif output_type == "mp3":
                 ydl_options["format"] = audio_format_selector()
                 processors = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(options["bitrate"])}]
@@ -101,7 +116,9 @@ class JobManager:
                 ydl_options.update({"format": audio_format_selector(True), "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "best"}]})
             self._update(job_id, status="loading-metadata")
             with yt_dlp.YoutubeDL(ydl_options) as ydl:
-                info = ydl.extract_info(job["url"], download=True)
+                if output_type == "mp4" and not options["playlist"]:
+                    self._check_space(folder, ydl.extract_info(job["url"], download=False))
+                info = self._download(ydl, job["url"], event)
                 output = ydl.prepare_filename(info)
             if event.is_set():
                 raise Cancelled()
@@ -119,6 +136,34 @@ class JobManager:
             message = self._friendly_error(exc)
             self._update(job_id, status="failed", error=message)
             self.emit({"type": "JOB_FAILED", "job": dict(self.jobs[job_id])})
+
+    @staticmethod
+    def _download(ydl, url: str, event: threading.Event) -> dict:
+        """Download, re-extracting on 403: media URLs can expire mid-transfer and partial files resume."""
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            if event.is_set():
+                raise Cancelled()
+            try:
+                return ydl.extract_info(url, download=True)
+            except Exception as exc:
+                if event.is_set():
+                    raise Cancelled() from exc
+                if attempt == MAX_ATTEMPTS or "403" not in str(exc):
+                    raise
+                event.wait(2 * attempt)
+        raise RuntimeError("Download failed")
+
+    @staticmethod
+    def _check_space(folder: Path, info: dict) -> None:
+        parts = info.get("requested_formats") or [info]
+        size = sum(part.get("filesize") or part.get("filesize_approx") or 0 for part in parts)
+        if not size or info.get("is_live"):
+            return
+        existing = sum(path.stat().st_size for path in folder.glob(f"*{glob.escape('[' + str(info.get('id')) + ']')}*") if path.is_file())
+        needed = size * (2 if len(parts) > 1 else 1) - existing
+        free = shutil.disk_usage(folder).free
+        if needed > free:
+            raise InsufficientSpace(f"Not enough disk space: this quality needs about {needed / 1024 ** 3:.1f} GB but only {free / 1024 ** 3:.1f} GB is free. Choose a lower quality or free up space")
 
     def _progress(self, job_id: str, event: threading.Event, data: dict) -> None:
         if event.is_set():
@@ -150,7 +195,7 @@ class JobManager:
         old = self.jobs.get(job_id)
         if not old or old["status"] not in {"failed", "cancelled"}:
             raise ValueError("Job cannot be retried")
-        return self.create(old["url"], {"outputType": old["outputType"]})
+        return self.create(old["url"], self.job_options[job_id])
 
     def list(self) -> list[dict]:
         with self.lock:
@@ -159,16 +204,18 @@ class JobManager:
     def remove_completed(self) -> None:
         with self.lock:
             for key in [key for key, job in self.jobs.items() if job["status"] in {"completed", "failed", "cancelled"}]:
-                self.jobs.pop(key, None); self.cancel_events.pop(key, None)
+                self.jobs.pop(key, None); self.job_options.pop(key, None); self.cancel_events.pop(key, None)
 
     @staticmethod
     def _friendly_error(exc: Exception) -> str:
         text = str(exc)
         lowered = text.lower()
+        if isinstance(exc, InsufficientSpace): return text
+        if "disk" in lowered or "no space" in lowered: return "The download disk is full"
+        if "403" in lowered: return "YouTube refused the download (HTTP 403). Install Node.js 22+ or Deno, then run scripts/update-ytdlp.ps1"
         if "ffmpeg" in lowered or "ffprobe" in lowered: return "FFmpeg or ffprobe is missing or processing failed"
         if "sign in" in lowered or "login" in lowered or "cookies" in lowered: return "Sign-in may be required; enable local browser-session access in settings"
         if "unavailable" in lowered or "private" in lowered: return "Video is unavailable or this account has no access"
-        if "disk" in lowered or "no space" in lowered: return "The download disk is full"
         return text[:500] or "Download failed"
 
     def open_folder(self, job_id: str) -> None:
@@ -185,7 +232,7 @@ class JobManager:
             raise RuntimeError("Final output file was not created")
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_disposition=attached_pic", "-of", "json", str(path)],
-            capture_output=True, text=True, timeout=30, check=False, shell=False,
+            capture_output=True, text=True, timeout=120, check=False, shell=False,
         )
         if result.returncode != 0:
             raise RuntimeError("ffprobe could not verify the final output")
