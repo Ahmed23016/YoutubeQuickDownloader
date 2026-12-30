@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from .formats import audio_format_selector, video_format_selector
-from .security import SUPPORTED_BROWSERS, scoped_url
+from .security import SUPPORTED_BROWSERS, ValidationError, scoped_url
 from .settings import load_settings
 from .ytdlp import base_options
 
@@ -21,6 +21,10 @@ DISK_RESERVE = 1024 ** 3
 AUDIO_ALLOWANCE = 512 * 1024 ** 2
 MAX_ATTEMPTS = 4
 TERMINAL = {"failed", "cancelled", "completed", "partial"}
+
+
+class OutputError(RuntimeError):
+    """Fixed, user-safe errors generated inside the companion."""
 
 
 class Cancelled(Exception):
@@ -61,22 +65,30 @@ class JobManager:
             self.jobs[job_id] = job
             self.job_options[job_id] = options
             self.cancel_events[job_id] = threading.Event()
-        self.executor.submit(self._run, job_id, options)
-        return dict(job)
+            self.executor.submit(self._run, job_id, options)
+            return dict(job)
 
     def _validate_options(self, raw: object) -> dict:
         if not isinstance(raw, dict):
             raise ValueError("Options must be an object")
-        if type(raw.get("playlist", False)) is not bool:
-            raise ValueError("Invalid playlist scope")
+        flags = {"prefer60fps", "playlist", "embedThumbnail", "embedMetadata", "useBrowserCookies", "liveFromStart"}
+        if raw.keys() - flags - {"height","outputType","bitrate","cookieBrowser","mp4Mode"}:
+            raise ValueError("Unsupported download option")
+        if any(type(raw[key]) is not bool for key in flags & raw.keys()):
+            raise ValueError("Use boolean preferences")
+        height = raw.get("height")
+        if height is not None and (type(height) is not int or not 1 <= height <= 9999):
+            raise ValueError("Invalid maximum height")
+        if raw.get("mp4Mode", "compatible") not in ("compatible","best"):
+            raise ValueError("Invalid MP4 mode")
         output_type = raw.get("outputType")
-        if output_type not in {"mp4", "mp3", "original-audio"}:
+        if output_type not in ("mp4", "mp3", "original-audio"):
             raise ValueError("Invalid output type")
-        bitrate = int(raw.get("bitrate", 192))
-        if bitrate not in {128, 192, 256, 320}:
+        bitrate = raw.get("bitrate", 192)
+        if type(bitrate) is not int or bitrate not in {128, 192, 256, 320}:
             raise ValueError("Invalid bitrate")
         browser = raw.get("cookieBrowser")
-        if raw.get("useBrowserCookies") and browser not in SUPPORTED_BROWSERS:
+        if (raw.get("useBrowserCookies") or browser is not None) and browser not in tuple(SUPPORTED_BROWSERS):
             raise ValueError("Invalid cookie browser")
         return {
             "outputType": output_type, "bitrate": bitrate,
@@ -99,6 +111,8 @@ class JobManager:
                 changes.update(status="cancelled", error=None, progress=None)
             if changes.get("status") != "downloading":
                 job.update(speed=None, eta=None, downloadedBytes=None, totalBytes=None, progress=None)
+            if changes.get("title"):
+                changes["title"] = str(changes["title"])[:250]
             job.update(changes)
             snapshot = dict(self.jobs[job_id])
             self.emit({"type": "JOB_UPDATE", "job": snapshot})
@@ -128,8 +142,9 @@ class JobManager:
                     info = self._download(ydl, job["url"], event, metadata=True)
                 entries = list(info.get("entries") or [])
                 if len(entries) > 500 or (info.get("playlist_count") or 0) > 500:
-                    raise ValueError("Playlists over 500 items cannot be queued")
-                self._collection(job_id, options, folder, event, entries, info.get("title"))
+                    raise OutputError("Playlists over 500 items cannot be queued")
+                missing = max(0, (info.get("playlist_count") or 0) - len(entries))
+                self._collection(job_id, options, folder, event, entries + [None] * missing, info.get("title"))
             else:
                 result = self._item(job_id, options, folder, event, job["url"])
                 self._update(job_id, status="completed", progress=100, **result)
@@ -146,8 +161,10 @@ class JobManager:
         for index, entry in enumerate(entries, 1):
             if event.is_set():
                 break
-            self._update(job_id, counts=counts.copy(), item=index)
-            if not entry or not entry.get("id") or entry.get("availability") in {"private","premium_only","subscriber_only","needs_auth"}:
+            self._update(job_id, status="loading-metadata", counts=counts.copy(), item=index)
+            if not entry or not entry.get("id") or (
+                    not options.get("useBrowserCookies") and entry.get("availability") in
+                    {"private","premium_only","subscriber_only","needs_auth"}):
                 counts["skipped"] += 1
                 continue
             try:
@@ -205,7 +222,7 @@ class JobManager:
         final_paths = []
         ydl_options: dict = {
             "post_hooks": [final_paths.append],
-            "outtmpl": str(folder / template), "noplaylist": True, "continuedl": True,
+            "outtmpl": str(folder).replace("%", "%%") + os.sep + template, "noplaylist": True, "continuedl": True,
             "nopart": False, "progress_hooks": [lambda data: self._progress(job_id, event, data)],
             "postprocessor_hooks": [lambda data: self._postprocess(job_id, event, data)], "windowsfilenames": True,
             **base_options(), "noprogress": True,
@@ -239,16 +256,20 @@ class JobManager:
         if event.is_set():
             raise Cancelled()
         if len(final_paths) != 1:
-            raise RuntimeError("Expected one finished media file")
+            raise OutputError("Expected one finished media file")
         path = Path(final_paths[0]).resolve()
-        if path.parent != folder.resolve():
-            raise RuntimeError("Unexpected output destination")
+        if path.parent != folder.resolve() or Path(final_paths[0]).is_symlink():
+            raise OutputError("Unexpected output destination")
         self._update(job_id, status="finalizing")
         details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"])
         if output_type == "mp4" and options["height"]:
             if not details["height"] or details["height"] > options["height"]:
-                raise RuntimeError("The output exceeds the requested maximum height")
+                raise OutputError("The output exceeds the requested maximum height")
             details["requestedHeight"] = options["height"]
+        if output_type == "original-audio":
+            codec = str(info.get("acodec") or "").split(".")[0]
+            if codec and details["audio"] != {"mp4a":"aac","vorbis":"vorbis"}.get(codec, codec):
+                raise OutputError("Original audio codec could not be preserved")
         return dict(outputPath=str(path), media=details, title=info.get("title"))
 
     @staticmethod
@@ -274,7 +295,7 @@ class JobManager:
                 if retry:
                     retry()
                 event.wait(2 * attempt)
-        raise RuntimeError("Download failed")
+        raise OutputError("Download failed")
 
     @staticmethod
     def _check_space(folder: Path, info: dict) -> None:
@@ -340,15 +361,18 @@ class JobManager:
     def _friendly_error(exc: Exception) -> str:
         text = str(exc)
         lowered = text.lower()
-        if isinstance(exc, InsufficientSpace): return text
+        if isinstance(exc, (InsufficientSpace, OutputError, ValidationError)): return text
+        if isinstance(exc, FileExistsError): return "Output already exists. Move it before retrying"
+        if isinstance(exc, PermissionError): return "Cannot write to the configured destination"
+        if "timed out" in lowered: return "Connection timed out. Check connectivity and retry"
         if "requested format" in lowered:
             return "Requested format unavailable. Compatible MP4 requires H.264 and AAC. Try Best-quality MP4 or another quality"
         if "disk" in lowered or "no space" in lowered: return "The download disk is full"
-        if "403" in lowered: return "YouTube refused the download (HTTP 403). Install Node.js 22+ or Deno, then run scripts/update-ytdlp.ps1"
+        if "403" in lowered: return "YouTube refused the download (HTTP 403). Check access and run the dependency checker"
         if "ffmpeg" in lowered or "ffprobe" in lowered: return "FFmpeg or ffprobe is missing or processing failed"
         if "sign in" in lowered or "login" in lowered or "cookies" in lowered: return "Sign-in may be required; enable local browser-session access in settings"
         if "unavailable" in lowered or "private" in lowered: return "Video is unavailable or this account has no access"
-        return text[:500] or "Download failed"
+        return "Media request failed. Check access, dependencies and the destination"
 
     def open_folder(self, job_id: str) -> None:
         job = self.jobs.get(job_id)
@@ -361,13 +385,13 @@ class JobManager:
     @staticmethod
     def _verify_output(path: Path, output_type: str, mode="compatible", bitrate=None) -> dict:
         if not path.is_file() or path.stat().st_size == 0:
-            raise RuntimeError("Final output file was not created")
+            raise OutputError("Final output file was not created")
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=format_name:format_tags=major_brand:stream=codec_type,codec_name,height,avg_frame_rate,bit_rate:stream_disposition=attached_pic", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=120, check=False, shell=False,
         )
         if result.returncode != 0:
-            raise RuntimeError("ffprobe could not verify the final output")
+            raise OutputError("ffprobe could not verify the final output")
         probe = json.loads(result.stdout)
         fmt = probe.get("format", {})
         containers = fmt.get("format_name", "").split(",")
@@ -375,31 +399,32 @@ class JobManager:
         audio = [stream for stream in streams if stream.get("codec_type") == "audio"]
         playable_video = [stream for stream in streams if stream.get("codec_type") == "video" and not stream.get("disposition", {}).get("attached_pic")]
         if output_type == "mp4" and (not audio or not playable_video):
-            raise RuntimeError("Final MP4 does not contain both video and audio")
+            raise OutputError("Final MP4 does not contain both video and audio")
         if output_type in {"mp3", "original-audio"} and (not audio or playable_video):
-            raise RuntimeError("Final audio output contains no audio or includes playable video")
+            raise OutputError("Final audio output contains no audio or includes playable video")
 
         audio_codec = audio[0].get("codec_name")
         video_codec = playable_video[0].get("codec_name") if playable_video else None
         suffix = path.suffix.lower()
         if output_type == "mp4":
             brand = fmt.get("tags", {}).get("major_brand", "").strip()
-            if "mp4" not in containers or suffix != ".mp4" or brand in {"qt", "3gp4", "M4A"}:
-                raise RuntimeError("Expected an MP4 container. Choose another quality")
+            if ("mp4" not in containers or suffix != ".mp4"
+                    or brand.startswith(("qt", "3g", "M4A")) or not video_codec or not audio_codec):
+                raise OutputError("Expected an MP4 container. Choose another quality")
             if mode == "compatible" and (video_codec != "h264" or audio_codec != "aac"):
-                raise RuntimeError("Compatible MP4 requires H.264 and AAC. Try Best-quality MP4")
+                raise OutputError("Compatible MP4 requires H.264 and AAC. Try Best-quality MP4")
         elif output_type == "mp3":
             if "mp3" not in containers or audio_codec != "mp3" or suffix != ".mp3":
-                raise RuntimeError("Expected MP3 audio in an MP3 file")
+                raise OutputError("Expected MP3 audio in an MP3 file")
             if bitrate and abs(int(audio[0].get("bit_rate") or 0) - bitrate * 1000) > bitrate * 50:
-                raise RuntimeError("Requested MP3 bitrate was not produced")
+                raise OutputError("Requested MP3 bitrate was not produced")
         else:
             allowed = {".m4a": ("mp4", {"aac","alac"}), ".opus": ("ogg", {"opus"}),
                        ".webm": ("webm", {"opus","vorbis"}), ".ogg": ("ogg", {"opus","vorbis"}),
                        ".aac": ("aac", {"aac"}), ".mp3": ("mp3", {"mp3"}), ".flac": ("flac", {"flac"})}
             container, codecs = allowed.get(suffix, (None, set()))
             if container not in containers or audio_codec not in codecs:
-                raise RuntimeError("Unsupported original audio representation")
+                raise OutputError("Unsupported original audio representation")
         return {"audio": audio_codec, "video": video_codec, "container": suffix[1:],
                 "height": playable_video[0].get("height") if playable_video else None,
                 "fps": playable_video[0].get("avg_frame_rate") if playable_video else None,

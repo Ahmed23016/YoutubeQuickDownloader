@@ -3,12 +3,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 test("account for each submitted item and reject oversized batches intact", async () => {
-  let listener, receive, count = 0;
+  let listener, receive, count = 0, lastOptions;
   const noop = {addListener(){}};
   globalThis.browser = {
     runtime: {onMessage:{addListener(fn){listener=fn;}},onInstalled:noop,sendMessage:async()=>{},
       connectNative:()=>({onMessage:{addListener(fn){receive=fn;}},onDisconnect:noop,postMessage(m){
-        if(m.type==="START_DOWNLOAD") count++;
+        if(m.type==="START_DOWNLOAD") { count++; lastOptions = m.options; }
         const type = m.url?.endsWith("=2") ? "ERROR" : m.type==="PING"?"PONG":"JOB_CREATED";
         Promise.resolve().then(()=>receive({requestId:m.requestId,type,message:"Rejected"}));
       }})},
@@ -24,4 +24,5 @@ test("account for each submitted item and reject oversized batches intact", asyn
   }
   await assert.rejects(batch(51),/50/);
   assert.equal(count,54);
+  assert.deepEqual(lastOptions,globalThis.yqdPolicy.options({}));
 });

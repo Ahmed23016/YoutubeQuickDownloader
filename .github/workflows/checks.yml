@@ -1,0 +1,43 @@
+name: Windows and media checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci --ignore-scripts
+      - run: python -m pip install -r native/requirements.txt
+      - run: python -m pip check
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: python -B -m unittest discover -s native/tests -v
+      - run: npm run build
+      - run: npm run build:firefox
+      - run: npm run build:chromium
+  media:
+    # Loopback fixture only. No browser or desktop platform support implied.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m pip install -r native/requirements.txt
+      - run: python -B scripts/test-media.py

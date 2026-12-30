@@ -32,7 +32,7 @@ function onNativeMessage(message) {
     const item = pending.get(message.requestId); pending.delete(message.requestId);
     message.type === "ERROR" ? item.reject(Object.assign(new Error(message.message), { rejected:true })) : item.resolve(message);
   }
-  broadcast({ type: "NATIVE_EVENT", message });
+  if (message.job) broadcast({ type: "NATIVE_EVENT", message });
   if (message.type === "JOB_COMPLETED") api.storage.local.get("settings").then(result => {
     const settings = /** @type {any} */(result.settings || {});
     if (settings.notifications !== false) api.notifications?.create(`job-${message.job.id}`, { type: "basic", iconUrl: "icons/icon-96.svg", title: "Download completed", message: message.job.title || "Your file is ready" });
@@ -71,7 +71,7 @@ function exchange(type, payload, requestId) {
 const defaultOptions = globalThis.yqdPolicy.options;
 
 async function openDownloadUi(url) {
-  await api.storage.session?.set({ selectedUrl: url });
+  await api.storage.session?.set({ selectedUrl: {url, time:Date.now()} });
   const action = api.action || api.browserAction;
   if (action?.openPopup && api.storage.session) {
     try { await action.openPopup(); return; } catch { /* Firefox may require a direct gesture. */ }
@@ -104,12 +104,12 @@ function handle(message) {
         if (!globalThis.yqdPolicy.normalize(settings).quickDownload || settings.extensionEnabled === false) return { ok: false, reason: "Quick download is disabled" };
         const now = Date.now(), previous = quickClicks.get(message.url) || 0;
         if (now - previous < 2000) return { ok: false, reason: "Duplicate click ignored" };
+        for (const [url, when] of quickClicks) if (now - when >= 2000) quickClicks.delete(url);
         quickClicks.set(message.url, now);
         return request("START_DOWNLOAD", { url: message.url, options: defaultOptions(settings) });
       });
     }
-    openDownloadUi(message.url);
-    return Promise.resolve({ ok: true });
+    return openDownloadUi(message.url).then(()=>({ok:true}));
   }
   if (message.type === "BATCH_DOWNLOAD") {
     const urls = [...new Set(Array.isArray(message.urls) ? message.urls : [])];
@@ -129,6 +129,8 @@ function handle(message) {
 }
 
 api.runtime.onMessage.addListener((message, sender, respond) => {
+  if (sender?.url && !sender.url.startsWith(api.runtime.getURL("")) &&
+      !["CONTENT_DOWNLOAD","BATCH_DOWNLOAD"].includes(message.type)) return false;
   const reply = handle(message);
   if (!reply || globalThis.browser) return reply;
   reply.then(respond, error => respond({ requestError: error.message }));

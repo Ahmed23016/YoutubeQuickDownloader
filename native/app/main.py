@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,8 @@ class NativeHost:
 
     def handle(self, raw: object) -> None:
         request_id = raw.get("requestId") if isinstance(raw, dict) else None
+        if not isinstance(request_id,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", request_id):
+            request_id = None
         try:
             message = validate_request(raw)
             kind = message["type"]
@@ -66,7 +69,7 @@ class NativeHost:
         except (ValidationError, ValueError) as exc:
             self.send({"type": "ERROR", "requestId": request_id, "code": "INVALID_REQUEST", "message": str(exc)})
         except Exception as exc:
-            print(f"Native request failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(f"Native request failed: {type(exc).__name__}", file=sys.stderr)
             self.send({"type": "ERROR", "requestId": request_id, "code": "NATIVE_ERROR", "message": friendly_error(exc)})
 
     def run(self) -> None:
@@ -98,9 +101,11 @@ def versions() -> dict:
 
 
 def friendly_error(exc: Exception) -> str:
-    text = str(exc)
-    return text[:500] if text else "Native companion error"
+    return "Native companion error. Run the installation checker"
 
 
 if __name__ == "__main__":
-    NativeHost().run()
+    try:
+        NativeHost().run()
+    except ValueError:
+        print("Invalid companion configuration. Run the installation checker.", file=sys.stderr)

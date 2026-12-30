@@ -26,9 +26,15 @@ function nativeStatus(ok, text) {
 
 async function activeUrl() {
   const query = new URLSearchParams(location.search).get("url");
-  if (query) return query;
+  if (query) {
+    globalThis.history.replaceState(null, "", location.pathname);
+    return query;
+  }
   const session = await api.storage.session?.get("selectedUrl");
-  if (session?.selectedUrl) { api.storage.session.remove("selectedUrl"); return session.selectedUrl; }
+  if (session?.selectedUrl) {
+    await api.storage.session.remove("selectedUrl");
+    if (Date.now() - session.selectedUrl.time < 10000) return session.selectedUrl.url;
+  }
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   return tab?.url;
 }
@@ -99,7 +105,7 @@ async function loadMedia(input) {
   } catch (error) {
     if (version !== loadVersion) return;
     $("loading").hidden = true; $("unsupported").hidden = false;
-    nativeStatus(false, error.message.includes("host") ? "Downloader not installed" : error.message);
+    nativeStatus(false, error.message || "Request failed. Run the installation checker.");
   }
 }
 
@@ -112,7 +118,8 @@ async function load() {
   setType(globalThis.yqdPolicy.options(settings).outputType);
   configureMethods();
   await detectClipboard();
-  await loadMedia(await activeUrl());
+  const initialUrl = await activeUrl();
+  if (!loadVersion) await loadMedia(initialUrl);
 }
 
 function render(data) {
