@@ -1,0 +1,41 @@
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch, Mock
+
+from native.app.jobs import JobManager
+
+
+class OutputTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "file.mp4"
+        self.path.write_bytes(b"fixture")
+
+    def test_bad_container_and_codec(self):
+        for kind, container, video, audio in [
+            ("mp4", "matroska,webm", "h264", "aac"),
+            ("mp3", "matroska,webm", None, "opus"),
+            ("mp4", "mp4", "vp9", "aac"),
+            ("mp4", "mp4", "h264", "opus"),
+            ("mp3", "mp3", "h264", "mp3"),
+        ]:
+            with self.subTest(kind=kind, container=container, video=video, audio=audio):
+                streams = [{"codec_type":"audio","codec_name":audio}]
+                if video:
+                    streams.append({"codec_type":"video","codec_name":video})
+                data = {"streams":streams, "format":{"format_name":container}}
+                with patch("subprocess.run", return_value=Mock(returncode=0, stdout=json.dumps(data))):
+                    with self.assertRaises(RuntimeError):
+                        JobManager._verify_output(self.path, kind)
+
+    def test_empty_and_absent(self):
+        self.path.write_bytes(b"")
+        with self.assertRaises(RuntimeError):
+            JobManager._verify_output(self.path,"mp4")
+        self.path.unlink()
+        with self.assertRaises(RuntimeError):
+            JobManager._verify_output(self.path,"mp4")

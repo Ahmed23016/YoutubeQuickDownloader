@@ -43,6 +43,9 @@ def video_format_selector(mode: str, height: int | None, prefer_60fps: bool = Fa
     sizes = [f"[protocol^=https][filesize<?{int(max_video_bytes)}]", ""] if max_video_bytes else [""]
     rates = ["[fps>=50]", ""] if prefer_60fps else [""]
     choices = [f"bestvideo{limit}{size}{rate}{video}+{audio}" for size in sizes for video, audio in codecs for rate in rates]
+    if mode == "compatible":
+        return "/".join([choice for choice in choices if "avc1" in choice] +
+                        [f"best{limit}[ext=mp4][vcodec^=avc1][acodec^=mp4a]"])
     return "/".join([*choices, f"best{limit}"])
 
 

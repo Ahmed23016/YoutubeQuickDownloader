@@ -88,7 +88,9 @@ class JobManager:
             folder = Path(self.settings["videoFolder"] if output_type == "mp4" else self.settings["audioFolder"]).expanduser()
             folder.mkdir(parents=True, exist_ok=True)
             template = "%(playlist_index)02d - %(title).170B [%(id)s].%(ext)s" if options["playlist"] else "%(title).180B [%(id)s].%(ext)s"
+            final_paths = []
             ydl_options: dict = {
+                "post_hooks": [final_paths.append],
                 "outtmpl": str(folder / template), "noplaylist": not options["playlist"], "continuedl": True,
                 "nopart": not self.settings["keepPartials"], "progress_hooks": [lambda data: self._progress(job_id, event, data)],
                 "postprocessor_hooks": [lambda data: self._postprocess(job_id, event, data)], "windowsfilenames": True,
@@ -100,6 +102,7 @@ class JobManager:
             if options["liveFromStart"]:
                 ydl_options["live_from_start"] = True
             if output_type == "mp4":
+                ydl_options["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
                 # Merging needs room for the source streams and the merged file at the same time.
                 budget = None if options["height"] else max(1, (shutil.disk_usage(folder).free - DISK_RESERVE) // 2 - AUDIO_ALLOWANCE)
                 ydl_options.update({"format": video_format_selector(options["mp4Mode"], options["height"], options["prefer60fps"], budget), "merge_output_format": "mp4"})
@@ -119,16 +122,20 @@ class JobManager:
                 if output_type == "mp4" and not options["playlist"]:
                     self._check_space(folder, ydl.extract_info(job["url"], download=False))
                 info = self._download(ydl, job["url"], event)
-                output = ydl.prepare_filename(info)
+
             if event.is_set():
                 raise Cancelled()
-            if output_type == "mp3":
-                output = str(Path(output).with_suffix(".mp3"))
-            elif output_type == "mp4":
-                output = str(Path(output).with_suffix(".mp4"))
-            if not options["playlist"]:
-                self._verify_output(Path(output), output_type)
-            self._update(job_id, status="completed", progress=100, outputPath=output, title=info.get("title"))
+            if not final_paths:
+                raise RuntimeError("No media was produced")
+            outputs = []
+            for name in final_paths:
+                path = Path(name).resolve()
+                if path.parent != folder.resolve():
+                    raise RuntimeError("Unexpected output destination")
+                details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"])
+                outputs.append(str(path))
+            self._update(job_id, status="completed", progress=100, outputPath=outputs[0],
+                         media=details, title=info.get("title"))
             self.emit({"type": "JOB_COMPLETED", "job": dict(self.jobs[job_id])})
         except Cancelled:
             self._update(job_id, status="cancelled", error=None)
@@ -211,6 +218,8 @@ class JobManager:
         text = str(exc)
         lowered = text.lower()
         if isinstance(exc, InsufficientSpace): return text
+        if "requested format" in lowered:
+            return "Requested format unavailable. Compatible MP4 requires H.264 and AAC. Try Best-quality MP4 or another quality"
         if "disk" in lowered or "no space" in lowered: return "The download disk is full"
         if "403" in lowered: return "YouTube refused the download (HTTP 403). Install Node.js 22+ or Deno, then run scripts/update-ytdlp.ps1"
         if "ffmpeg" in lowered or "ffprobe" in lowered: return "FFmpeg or ffprobe is missing or processing failed"
@@ -227,19 +236,48 @@ class JobManager:
         elif os.name == "posix": subprocess.Popen(["xdg-open", folder], shell=False)
 
     @staticmethod
-    def _verify_output(path: Path, output_type: str) -> None:
+    def _verify_output(path: Path, output_type: str, mode="compatible", bitrate=None) -> dict:
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError("Final output file was not created")
         result = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_disposition=attached_pic", "-of", "json", str(path)],
+            ["ffprobe", "-v", "error", "-show_entries", "format=format_name:format_tags=major_brand:stream=codec_type,codec_name,height,avg_frame_rate,bit_rate:stream_disposition=attached_pic", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=120, check=False, shell=False,
         )
         if result.returncode != 0:
             raise RuntimeError("ffprobe could not verify the final output")
-        streams = json.loads(result.stdout).get("streams") or []
+        probe = json.loads(result.stdout)
+        fmt = probe.get("format", {})
+        containers = fmt.get("format_name", "").split(",")
+        streams = probe.get("streams") or []
         audio = [stream for stream in streams if stream.get("codec_type") == "audio"]
         playable_video = [stream for stream in streams if stream.get("codec_type") == "video" and not stream.get("disposition", {}).get("attached_pic")]
         if output_type == "mp4" and (not audio or not playable_video):
             raise RuntimeError("Final MP4 does not contain both video and audio")
         if output_type in {"mp3", "original-audio"} and (not audio or playable_video):
             raise RuntimeError("Final audio output contains no audio or includes playable video")
+
+        audio_codec = audio[0].get("codec_name")
+        video_codec = playable_video[0].get("codec_name") if playable_video else None
+        suffix = path.suffix.lower()
+        if output_type == "mp4":
+            brand = fmt.get("tags", {}).get("major_brand", "").strip()
+            if "mp4" not in containers or suffix != ".mp4" or brand in {"qt", "3gp4", "M4A"}:
+                raise RuntimeError("Expected an MP4 container. Choose another quality")
+            if mode == "compatible" and (video_codec != "h264" or audio_codec != "aac"):
+                raise RuntimeError("Compatible MP4 requires H.264 and AAC. Try Best-quality MP4")
+        elif output_type == "mp3":
+            if "mp3" not in containers or audio_codec != "mp3" or suffix != ".mp3":
+                raise RuntimeError("Expected MP3 audio in an MP3 file")
+            if bitrate and abs(int(audio[0].get("bit_rate") or 0) - bitrate * 1000) > bitrate * 50:
+                raise RuntimeError("Requested MP3 bitrate was not produced")
+        else:
+            allowed = {".m4a": ("mp4", {"aac","alac"}), ".opus": ("ogg", {"opus"}),
+                       ".webm": ("webm", {"opus","vorbis"}), ".ogg": ("ogg", {"opus","vorbis"}),
+                       ".aac": ("aac", {"aac"}), ".mp3": ("mp3", {"mp3"}), ".flac": ("flac", {"flac"})}
+            container, codecs = allowed.get(suffix, (None, set()))
+            if container not in containers or audio_codec not in codecs:
+                raise RuntimeError("Unsupported original audio representation")
+        return {"audio": audio_codec, "video": video_codec, "container": suffix[1:],
+                "height": playable_video[0].get("height") if playable_video else None,
+                "fps": playable_video[0].get("avg_frame_rate") if playable_video else None,
+                "bitrate": audio[0].get("bit_rate")}
