@@ -1,7 +1,22 @@
-# Installation details
+# Windows installation
 
-The Windows installer creates `%LOCALAPPDATA%\YouTubeQuickDownloader`, a dedicated Python virtual environment, Firefox/optional Chromium native host manifests, and only the named HKCU native-messaging registry keys. It creates the local configuration only when absent.
+The local development version is 0.1.0. Build checks compare the package, Firefox, Chromium and native versions. A historical Git subject is not a release number.
 
-FFmpeg and ffprobe must already be on `PATH`. The installer does not download opaque binaries. Pass the actual local extension IDs because native messaging will reject all other extensions.
+Install Python 3.11 with the Windows py launcher, Node.js 22 or newer, FFmpeg and ffprobe on PATH. Close active jobs and browser processes before changing a companion. From the project root run npm ci, npm run build and then:
 
-Run `scripts/check-installation.ps1` after changes. A successful script check verifies installation components, not browser-to-host transport; confirm **Downloader connected** in the popup.
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1
+~~~
+
+For Firefox load dist/firefox/manifest.json using about:debugging. Restarting Firefox removes temporary extensions. Load it after restarting. For Chromium load dist/chromium unpacked in developer mode, copy its 32-character ID and run:
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1 -RegisterChromium -ChromiumExtensionId YOUR_ID
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installation.ps1 -ChromiumExtensionId YOUR_ID
+~~~
+
+The installer registers the current Firefox ID and optionally the supplied Chromium ID under HKCU. Reuse the same arguments on upgrade. The checker validates the actual registry targets, manifest allowlists, Python dependencies and launcher PONG. A successful launcher check does not imply browser access. Confirm Downloads and metadata in each browser. Chrome-family registrations share one ID. Only the tested Chromium build is covered. No store signing or persistent distribution is included.
+
+yt-dlp and EJS are pinned together in native/requirements.txt. Updates require reviewing these pins and checker expectations, then rerunning installation or scripts/update-ytdlp.ps1. Other Python dependencies are resolved by pip. A failed pip run is not an atomic rollback. Correct the cause and reinstall before using the companion. Installation creates config.json only when absent. Correct invalid JSON before retrying. Use absolute output paths outside the installation directory. The default configuration lives in %USERPROFILE%\.youtube-quick-downloader. Restart the browser after editing it.
+
+Use scripts/uninstall-windows.ps1 -KeepConfiguration to retain settings, or omit the flag to remove the companion JSON. Media outside installation components is preserved. Remove browser extensions separately. No installer fetches FFmpeg or a browser.

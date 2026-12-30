@@ -298,7 +298,7 @@ class JobManager:
             info = data.get("info_dict") or {}
             self._update(job_id, status="downloading", progress=progress, downloadedBytes=downloaded,
                          totalBytes=total, speed=data.get("speed"), eta=data.get("eta"), title=info.get("title"),
-                         outputPath=data.get("filename"))
+                         estimated=not bool(data.get("total_bytes")))
 
     def _postprocess(self, job_id: str, event: threading.Event, data: dict) -> None:
         if event.is_set():

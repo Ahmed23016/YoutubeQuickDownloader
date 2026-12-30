@@ -1,6 +1,6 @@
 (() => {
   const api = globalThis.browser || globalThis.chrome;
-  const LINK_SELECTOR = 'a#thumbnail[href],a.yt-lockup-view-model__content-image[href],a.reel-item-endpoint[href]';
+  const LINK_SELECTOR = 'a#thumbnail[href],a.yt-lockup-view-model__content-image[href],a.reel-item-endpoint[href],a.ytLockupViewModelContentImage[href]';
   let lastUrl = "";
   let settings = {extensionEnabled:false};
   let hoveredUrl = null;
@@ -49,8 +49,9 @@
     if (!enabled("extensionEnabled") || (!enabled("thumbnailButtons") && !enabled("selectionMode"))) return;
     document.querySelectorAll(LINK_SELECTOR).forEach(node => {
       const anchor = /** @type {HTMLAnchorElement} */(node);
+      if (anchor.dataset.yqdDecorated) return;
       const url = videoUrl(anchor.href);
-      if (!url || anchor.dataset.yqdDecorated) return;
+      if (!url) return;
       anchor.dataset.yqdDecorated = "true";
       const holder = anchor.parentElement;
       if (!holder) return;
@@ -61,7 +62,8 @@
         button.title = "Download without opening this video"; button.setAttribute("aria-label", "Download video"); button.textContent = "⇩";
         button.onclick = event => {
           event.preventDefault(); event.stopPropagation();
-          sendDownload(url, event.ctrlKey && event.shiftKey);
+          const current = videoUrl(anchor.href);
+          if (current) sendDownload(current, event.ctrlKey && event.shiftKey);
         };
         holder.append(button);
       }
@@ -71,6 +73,9 @@
         pick.title = "Select video"; pick.setAttribute("aria-label", "Select video"); pick.textContent = "✓";
         pick.onclick = event => {
           event.preventDefault(); event.stopPropagation();
+          const url = videoUrl(anchor.href);
+          if (!url) return;
+          pick.dataset.url = url;
           if (selected.has(url)) { selected.delete(url); pick.classList.remove("selected"); }
           else { selected.add(url); pick.classList.add("selected"); }
           updateToolbar();
@@ -148,7 +153,13 @@
     event.preventDefault(); event.stopPropagation(); sendDownload(hoveredUrl);
   }, true);
 
-  new MutationObserver(tick).observe(document.documentElement, { childList: true, subtree: true });
+  let scheduled = false;
+  new MutationObserver(() => {
+    if (!scheduled) {
+      scheduled = true;
+      globalThis.requestAnimationFrame(() => { scheduled = false; tick(); });
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
   api.storage.local.get("settings").then(result => { settings = result.settings || {}; tick(); });
   api.storage.onChanged.addListener(changes => {
     if (!changes.settings) return;
