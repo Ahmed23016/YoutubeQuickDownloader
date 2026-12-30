@@ -8,6 +8,14 @@ from native.app.jobs import JobManager
 import yt_dlp
 print(yt_dlp.version.__version__)
 class Handler(SimpleHTTPRequestHandler):
+    failures = 0
+    def do_GET(self):
+        if Handler.failures:
+            Handler.failures -= 1
+            self.send_error(403)
+            return
+        super().do_GET()
+
     def log_message(self,*a):pass
 with tempfile.TemporaryDirectory() as t:
     p=Path(t)
@@ -47,6 +55,24 @@ with tempfile.TemporaryDirectory() as t:
             if not file.is_file(): continue
             out=subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_name,bit_rate:format=format_name','-of','compact',file])
             print(file.name,out.decode().strip())
+    for cancel in (False, True):
+        pl, formats = False, [a]
+        stages = []
+        def observe(message):
+            job = message["job"]
+            stages.append(job["status"])
+            if cancel and job["status"] == "downloading":
+                manager.cancel(job["id"])
+        manager = JobManager(observe, dict(videoFolder=p, audioFolder=p/"controls",
+                                          keepPartials=False, maxConcurrentJobs=1))
+        Handler.failures = int(not cancel)
+        with patch.object(yt_dlp.YoutubeDL, "extract_info", extract):
+            manager.create("https://www.youtube.com/watch?v=testclip123",dict(outputType="mp3",embedThumbnail=False))
+            manager.executor.shutdown()
+        print("stages", list(dict.fromkeys(stages)))
+        assert "downloading" in stages
+        if cancel: assert stages[-1] == "cancelled" and "completed" not in stages
+        else: assert stages[-1] == "completed" and "retrying" in stages
     server.shutdown()
     for src,kind in [('a.webm','mp3'),('c.webm','mp4')]:
         path=p/('wrong.'+kind)

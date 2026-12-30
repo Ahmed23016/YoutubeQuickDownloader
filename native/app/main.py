@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,19 @@ class NativeHost:
         self.stdout = stdout or sys.stdout.buffer
         self.write_lock = threading.Lock()
         self.jobs = JobManager(self.send)
+        self.metadata_pool = ThreadPoolExecutor(max_workers=2)
+        self.slots = threading.BoundedSemaphore(4)
+
+    def _metadata(self, message):
+        request_id = message["requestId"]
+        try:
+            data = extract_metadata(message.get("url", ""), bool(message.get("useBrowserCookies")), message.get("cookieBrowser"))
+            self.send({"type": "METADATA", "requestId": request_id, "data": data})
+        except Exception as exc:
+            self.send({"type":"ERROR", "requestId":request_id, "code":"METADATA_ERROR",
+                       "message":JobManager._friendly_error(exc)})
+        finally:
+            self.slots.release()
 
     def send(self, message: dict) -> None:
         with self.write_lock:
@@ -31,10 +45,11 @@ class NativeHost:
             if kind == "PING":
                 self.send({"type": "PONG", "requestId": message.get("requestId"), "versions": versions()})
             elif kind == "GET_METADATA":
-                data = extract_metadata(message.get("url", ""), bool(message.get("useBrowserCookies")), message.get("cookieBrowser"))
-                self.send({"type": "METADATA", "requestId": request_id, "data": data})
+                if not self.slots.acquire(blocking=False):
+                    raise ValueError("Metadata queue busy. Try again shortly")
+                self.metadata_pool.submit(self._metadata, message)
             elif kind == "START_DOWNLOAD":
-                job = self.jobs.create(message.get("url", ""), message.get("options"))
+                job = self.jobs.create(message.get("url", ""), message.get("options"), request_id)
                 self.send({"type": "JOB_CREATED", "requestId": request_id, "job": job})
             elif kind == "CANCEL_JOB":
                 self.jobs.cancel(str(message.get("jobId", "")))
@@ -42,7 +57,7 @@ class NativeHost:
             elif kind == "GET_JOBS":
                 self.send({"type": "JOBS", "requestId": request_id, "jobs": self.jobs.list()})
             elif kind == "RETRY_JOB":
-                job = self.jobs.retry(str(message.get("jobId", "")))
+                job = self.jobs.retry(str(message.get("jobId", "")), request_id)
                 self.send({"type": "JOB_CREATED", "requestId": request_id, "job": job})
             elif kind == "REMOVE_COMPLETED":
                 self.jobs.remove_completed(); self.send({"type": "OK", "requestId": request_id})
@@ -61,6 +76,8 @@ class NativeHost:
             print(f"Protocol error: {exc}", file=sys.stderr)
         except (BrokenPipeError, EOFError):
             pass
+        finally:
+            self.metadata_pool.shutdown(wait=True, cancel_futures=True)
 
 
 def command_version(command: str) -> str:

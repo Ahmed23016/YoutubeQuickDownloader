@@ -10,5 +10,5 @@ def base_options() -> dict:
     return {
         "quiet": True, "no_warnings": True,
         "js_runtimes": {"deno": {}, "node": {}, "bun": {}, "quickjs": {}},
-        "retries": 10, "fragment_retries": 10, "socket_timeout": 30,
+        "retries": 0, "fragment_retries": 0, "extractor_retries": 0, "skip_unavailable_fragments": False, "socket_timeout": 30,
     }

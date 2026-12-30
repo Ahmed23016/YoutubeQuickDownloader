@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import glob
+import tempfile
 import os
 import json
 import shutil
@@ -19,6 +20,7 @@ from .ytdlp import base_options
 DISK_RESERVE = 1024 ** 3
 AUDIO_ALLOWANCE = 512 * 1024 ** 2
 MAX_ATTEMPTS = 4
+TERMINAL = {"failed", "cancelled", "completed", "partial"}
 
 
 class Cancelled(Exception):
@@ -39,12 +41,23 @@ class JobManager:
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=max(1, min(4, int(self.settings["maxConcurrentJobs"]))))
 
-    def create(self, url: str, options: dict) -> dict:
+    def create(self, url: str, options: dict, request_id=None) -> dict:
         options = self._validate_options(options)
         normalized = scoped_url(url, options["playlist"])
         job_id = str(uuid.uuid4())
         job = {"id": job_id, "url": normalized, "outputType": options["outputType"], "status": "queued", "progress": None}
         with self.lock:
+            for existing in self.jobs.values():
+                if request_id and existing.get("startId") == request_id:
+                    if existing["url"] != normalized or self.job_options[existing["id"]] != options:
+                        raise ValueError("Request ID already in use")
+                    return dict(existing)
+                if (existing["status"] not in TERMINAL and existing["url"] == normalized
+                        and existing["outputType"] == options["outputType"]):
+                    raise ValueError("This item is already queued. Check Downloads")
+            if len(self.jobs) >= 100:
+                raise ValueError("Job limit reached. Remove finished jobs and try again")
+            job["startId"] = request_id
             self.jobs[job_id] = job
             self.job_options[job_id] = options
             self.cancel_events[job_id] = threading.Event()
@@ -77,15 +90,32 @@ class JobManager:
 
     def _update(self, job_id: str, **changes) -> None:
         with self.lock:
-            self.jobs[job_id].update(changes)
+            job = self.jobs.get(job_id)
+            if job is None or job.get("status") in TERMINAL:
+                return
+            if job.get("status") == "cancelling" and changes.get("status") != "cancelled":
+                if changes.get("status") not in TERMINAL:
+                    return
+                changes.update(status="cancelled", error=None, progress=None)
+            if changes.get("status") != "downloading":
+                job.update(speed=None, eta=None, downloadedBytes=None, totalBytes=None, progress=None)
+            job.update(changes)
             snapshot = dict(self.jobs[job_id])
-        self.emit({"type": "JOB_UPDATE", "job": snapshot})
+            self.emit({"type": "JOB_UPDATE", "job": snapshot})
+            if snapshot.get("status") in {"completed","failed"}:
+                self.emit({"type": "JOB_" + snapshot["status"].upper(), "job": snapshot})
 
     def _run(self, job_id: str, options: dict) -> None:
         try:
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if not job or job["status"] in TERMINAL:
+                    return
+                event = self.cancel_events[job_id]
+                if event.is_set():
+                    raise Cancelled()
+                self._update(job_id, status="loading-metadata")
             import yt_dlp
-            job = self.jobs[job_id]
-            event = self.cancel_events[job_id]
             output_type = options["outputType"]
             folder = Path(self.settings["videoFolder"] if output_type == "mp4" else self.settings["audioFolder"]).expanduser()
             folder.mkdir(parents=True, exist_ok=True)
@@ -95,7 +125,7 @@ class JobManager:
                 if options["useBrowserCookies"]:
                     params["cookiesfrombrowser"] = (options["cookieBrowser"],)
                 with yt_dlp.YoutubeDL(params) as ydl:
-                    info = ydl.extract_info(job["url"], download=False)
+                    info = self._download(ydl, job["url"], event, metadata=True)
                 entries = list(info.get("entries") or [])
                 if len(entries) > 500 or (info.get("playlist_count") or 0) > 500:
                     raise ValueError("Playlists over 500 items cannot be queued")
@@ -103,14 +133,11 @@ class JobManager:
             else:
                 result = self._item(job_id, options, folder, event, job["url"])
                 self._update(job_id, status="completed", progress=100, **result)
-            if self.jobs[job_id]["status"] == "completed":
-                self.emit({"type": "JOB_COMPLETED", "job": dict(self.jobs[job_id])})
         except Cancelled:
             self._update(job_id, status="cancelled", error=None)
         except Exception as exc:
             message = self._friendly_error(exc)
             self._update(job_id, status="failed", error=message)
-            self.emit({"type": "JOB_FAILED", "job": dict(self.jobs[job_id])})
 
     def _collection(self, job_id, options, folder, event, entries, title):
         counts = dict(total=len(entries), completed=0, failed=0, skipped=0, cancelled=0)
@@ -146,6 +173,32 @@ class JobManager:
                      progress=100 if state == "completed" else None, error=error)
 
     def _item(self, job_id, options, folder, event, url, index=None):
+        if event.is_set():
+            raise Cancelled()
+        folder = folder.resolve()
+        stage = Path(tempfile.mkdtemp(prefix=".yqd-", dir=folder))
+        published = False
+        try:
+            result = self._transfer(job_id, options, stage, event, url, index)
+            source = Path(result["outputPath"])
+            if event.is_set():
+                raise Cancelled()
+            target = folder / source.name
+            try:
+                # Windows rename fails atomically on collision. Never replace a user's file.
+                if os.name == "nt":
+                    source.rename(target)
+                else:
+                    os.link(source, target)
+            except FileExistsError as exc:
+                raise FileExistsError("Output already exists. Move it before retrying") from exc
+            published = True
+            return {**result, "outputPath": str(target)}
+        finally:
+            if published or not self.settings["keepPartials"] or not any(stage.iterdir()):
+                shutil.rmtree(stage, ignore_errors=True)
+
+    def _transfer(self, job_id, options, folder, event, url, index):
         import yt_dlp
         output_type = options["outputType"]
         template = (f"{index:02} - " if index else "") + "%(title).170B [%(id)s].%(ext)s"
@@ -153,7 +206,7 @@ class JobManager:
         ydl_options: dict = {
             "post_hooks": [final_paths.append],
             "outtmpl": str(folder / template), "noplaylist": True, "continuedl": True,
-            "nopart": not self.settings["keepPartials"], "progress_hooks": [lambda data: self._progress(job_id, event, data)],
+            "nopart": False, "progress_hooks": [lambda data: self._progress(job_id, event, data)],
             "postprocessor_hooks": [lambda data: self._postprocess(job_id, event, data)], "windowsfilenames": True,
             **base_options(), "noprogress": True,
             "ignoreerrors": False,
@@ -180,9 +233,8 @@ class JobManager:
             ydl_options.update({"format": audio_format_selector(True), "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "best"}]})
         self._update(job_id, status="loading-metadata")
         with yt_dlp.YoutubeDL(ydl_options) as ydl:
-            if output_type == "mp4":
-                self._check_space(folder, ydl.extract_info(url, download=False))
-            info = self._download(ydl, url, event)
+            info = self._download(ydl, url, event, folder=folder if output_type == "mp4" else None,
+                                  retry=lambda: self._update(job_id, status="retrying"))
 
         if event.is_set():
             raise Cancelled()
@@ -191,22 +243,32 @@ class JobManager:
         path = Path(final_paths[0]).resolve()
         if path.parent != folder.resolve():
             raise RuntimeError("Unexpected output destination")
+        self._update(job_id, status="finalizing")
         details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"])
         return dict(outputPath=str(path), media=details, title=info.get("title"))
 
     @staticmethod
-    def _download(ydl, url: str, event: threading.Event) -> dict:
+    def _download(ydl, url: str, event: threading.Event, *, folder=None, metadata=False, retry=None) -> dict:
         """Download, re-extracting on 403: media URLs can expire mid-transfer and partial files resume."""
         for attempt in range(1, MAX_ATTEMPTS + 1):
             if event.is_set():
                 raise Cancelled()
             try:
-                return ydl.extract_info(url, download=True)
+                if folder is not None:
+                    JobManager._check_space(folder, ydl.extract_info(url, download=False))
+                    if event.is_set():
+                        raise Cancelled()
+                return ydl.extract_info(url, download=not metadata)
             except Exception as exc:
                 if event.is_set():
                     raise Cancelled() from exc
-                if attempt == MAX_ATTEMPTS or "403" not in str(exc):
+                transient = any(code in str(exc).lower() for code in (
+                    "http error 403", "http error 429", "http error 502", "http error 503",
+                    "http error 504", "timed out", "connection reset"))
+                if attempt == MAX_ATTEMPTS or not transient:
                     raise
+                if retry:
+                    retry()
                 event.wait(2 * attempt)
         raise RuntimeError("Download failed")
 
@@ -228,7 +290,7 @@ class JobManager:
         if data.get("status") == "downloading":
             downloaded = data.get("downloaded_bytes") or 0
             total = data.get("total_bytes") or data.get("total_bytes_estimate")
-            progress = round(downloaded * 100 / total, 1) if total else None
+            progress = min(100, round(downloaded * 100 / total, 1)) if total else None
             info = data.get("info_dict") or {}
             self._update(job_id, status="downloading", progress=progress, downloadedBytes=downloaded,
                          totalBytes=total, speed=data.get("speed"), eta=data.get("eta"), title=info.get("title"),
@@ -239,20 +301,27 @@ class JobManager:
             raise Cancelled()
         name = str(data.get("postprocessor") or "").lower()
         output_type = self.jobs[job_id]["outputType"]
-        status = "converting" if output_type == "mp3" else "merging" if "merger" in name else "embedding-metadata"
+        status = ("merging" if "merger" in name else "remuxing" if "remux" in name
+                  else "converting" if "extractaudio" in name and output_type == "mp3"
+                  else "embedding-metadata" if "metadata" in name or "thumbnail" in name else "finalizing")
         self._update(job_id, status=status, progress=None)
 
     def cancel(self, job_id: str) -> dict:
-        if job_id not in self.jobs:
-            raise ValueError("Unknown job")
-        self.cancel_events[job_id].set()
-        return dict(self.jobs[job_id])
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                raise ValueError("Unknown job")
+            if job["status"] not in TERMINAL:
+                self.cancel_events[job_id].set()
+                self._update(job_id, status="cancelled" if job["status"] == "queued" else "cancelling")
+            return dict(job)
 
-    def retry(self, job_id: str) -> dict:
-        old = self.jobs.get(job_id)
-        if not old or old["status"] not in {"failed", "cancelled"}:
-            raise ValueError("Job cannot be retried")
-        return self.create(old["url"], self.job_options[job_id])
+    def retry(self, job_id: str, request_id=None) -> dict:
+        with self.lock:
+            old = self.jobs.get(job_id)
+            if not old or old["status"] not in {"failed", "cancelled"}:
+                raise ValueError("Job cannot be retried")
+            return self.create(old["url"], self.job_options[job_id], request_id)
 
     def list(self) -> list[dict]:
         with self.lock:

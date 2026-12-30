@@ -4,7 +4,7 @@ let port = null;
 let connected = false;
 let reconnectTimer = null;
 const pending = new Map();
-let jobs = {};
+api.storage.local.remove?.("jobs");
 const quickClicks = new Map();
 const CONTEXT_MENU_ID = "yqd-download-link";
 
@@ -16,7 +16,7 @@ function connect() {
     port = api.runtime.connectNative(HOST);
     port.onMessage.addListener(onNativeMessage);
     port.onDisconnect.addListener(() => {
-      port = null; connected = false;
+      port = null; connected = false; quickClicks.clear();
       const error = api.runtime.lastError?.message || "Native companion disconnected";
       for (const { reject } of pending.values()) reject(new Error(error));
       pending.clear(); broadcast({ type: "NATIVE_STATUS", connected: false, error });
@@ -27,10 +27,9 @@ function connect() {
 }
 
 function onNativeMessage(message) {
-  if (message.job) { jobs[message.job.id] = message.job; api.storage.local.set({ jobs }); }
   if (message.requestId && pending.has(message.requestId)) {
     const item = pending.get(message.requestId); pending.delete(message.requestId);
-    message.type === "ERROR" ? item.reject(new Error(message.message)) : item.resolve(message);
+    message.type === "ERROR" ? item.reject(Object.assign(new Error(message.message), { rejected:true })) : item.resolve(message);
   }
   broadcast({ type: "NATIVE_EVENT", message });
   if (message.type === "JOB_COMPLETED") api.storage.local.get("settings").then(result => {
@@ -39,14 +38,32 @@ function onNativeMessage(message) {
   });
 }
 
-function request(type, payload) {
+async function request(type, payload) {
+  const requestId = crypto.randomUUID();
+  const original = port;
+  try {
+    return await exchange(type, payload, requestId);
+  } catch (error) {
+    if (!["START_DOWNLOAD","RETRY_JOB"].includes(type) || error.rejected) throw error;
+    if (original && original === port) {
+      // FIFO control dispatch makes this a barrier after the original start.
+      const reply = await exchange("GET_JOBS", {}, crypto.randomUUID()).catch(() => null);
+      const job = reply?.jobs.find(item => item.startId === requestId);
+      if (job) return { type: "JOB_CREATED", job };
+      if (reply) throw new Error("No matching job. Check Downloads before retrying");
+    }
+    throw new Error("Start unconfirmed. Check Downloads and the destination before retrying");
+  }
+}
+
+function exchange(type, payload, requestId) {
   if (!port) connect();
   return new Promise((resolve, reject) => {
     if (!port) return reject(new Error("Native companion not installed"));
-    const requestId = crypto.randomUUID();
+
     const timeout = setTimeout(() => { pending.delete(requestId); reject(new Error("Native companion timed out")); }, type === "GET_METADATA" ? 120000 : 15000);
     pending.set(requestId, { resolve: value => { clearTimeout(timeout); resolve(value); }, reject: error => { clearTimeout(timeout); reject(error); } });
-    try { port.postMessage({ type, requestId, ...payload }); } catch (error) { pending.delete(requestId); clearTimeout(timeout); reject(error); }
+    try { port.postMessage({ ...payload, type, requestId }); } catch (error) { pending.delete(requestId); clearTimeout(timeout); reject(error); }
   });
 }
 
@@ -78,8 +95,8 @@ async function resetContextMenu() {
   else api.contextMenus.removeAll(create);
 }
 
-api.runtime.onMessage.addListener((message, _sender) => {
-  if (message.type === "GET_STATUS") return Promise.resolve({ connected, jobs, error: connected ? null : "Downloader not installed" });
+function handle(message) {
+  if (message.type === "GET_STATUS") return Promise.resolve({ connected, error: connected ? null : "Downloader not installed" });
   if (message.type === "NATIVE_REQUEST") return request(message.requestType, message.payload || {});
   if (message.type === "OPEN_PROGRESS") { api.tabs.create({ url: api.runtime.getURL("progress/index.html") }); return Promise.resolve({ ok: true }); }
   if (message.type === "OPEN_OPTIONS") { api.runtime.openOptionsPage(); return Promise.resolve({ ok: true }); }
@@ -111,6 +128,13 @@ api.runtime.onMessage.addListener((message, _sender) => {
     });
   }
   return false;
+}
+
+api.runtime.onMessage.addListener((message, sender, respond) => {
+  const reply = handle(message);
+  if (!reply || globalThis.browser) return reply;
+  reply.then(respond, error => respond({ requestError: error.message }));
+  return true;
 });
 
 api.contextMenus?.onClicked.addListener(info => { if (info.menuItemId === CONTEXT_MENU_ID && info.linkUrl) openDownloadUi(info.linkUrl); });

@@ -7,7 +7,11 @@ let outputType = "mp4";
 let loadVersion = 0;
 /** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
-const send = (requestType, payload = {}) => api.runtime.sendMessage({ type: "NATIVE_REQUEST", requestType, payload });
+async function send(requestType, payload = {}) {
+  const response = await api.runtime.sendMessage({ type: "NATIVE_REQUEST", requestType, payload });
+  if (response?.requestError) throw new Error(response.requestError);
+  return response;
+}
 
 function duration(seconds) {
   if (!seconds) return "Unknown duration";

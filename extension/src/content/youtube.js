@@ -100,6 +100,7 @@
         updateToolbar("Queueing…"); button.disabled = true;
         try {
           const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...selected] });
+          if (response.requestError) throw new Error(response.requestError);
           const accepted = response.results.filter(item => item.queued);
           for (const item of accepted) selected.delete(item.url);
           document.querySelectorAll(".yqd-thumbnail-select.selected").forEach(item => {
