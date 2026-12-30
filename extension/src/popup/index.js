@@ -61,6 +61,9 @@ async function detectClipboard() {
 
 function showLoading() {
   metadata = undefined;
+  $("playlist").value = "false";
+  $("playlist").disabled = false;
+  $("download").disabled = true;
   $("unsupported").hidden = true;
   $("media").hidden = true;
   $("loading").hidden = false;
@@ -112,7 +115,8 @@ function render(data) {
   quality.innerHTML = '<option value="">Best available</option>' + data.qualities.map(item => `<option value="${item.height}">${item.height}p${item.fps >= 50 ? ` ${item.fps} FPS` : ""} · ${item.codec || "unknown"}${item.hdr ? " · HDR" : ""}</option>`).join("");
   if (settings.defaultQuality !== "best" && data.qualities.some(item => String(item.height) === String(settings.defaultQuality))) quality.value = String(settings.defaultQuality);
   $("playlistOptions").hidden = !data.playlist;
-  if (data.playlist) $("playlist").value = settings.playlistDefault === "all" ? "true" : "false";
+  $("playlist").disabled = Boolean(data.playlistOnly);
+  $("playlist").value = data.playlist && (data.playlistOnly || settings.playlistDefault === "all") ? "true" : "false";
   $("liveWarning").hidden = !data.isLive; $("message").textContent = "Ready to download";
   $("download").disabled = false;
 }
@@ -128,13 +132,15 @@ document.querySelectorAll("button[data-type]").forEach(button => /** @type {HTML
 $("urlForm").onsubmit = event => { event.preventDefault(); loadMedia($("urlInput").value.trim()); };
 $("clipboard").onclick = () => copiedUrl && loadMedia(copiedUrl);
 $("download").onclick = async () => {
+  if (!metadata) return;
+  if (metadata.playlist && $("playlist").value === "true" && !confirm("Download the entire playlist (up to 500 items)? Unavailable entries will be counted and skipped.")) return;
   if (metadata?.isLive && settings.warnLarge && !confirm("Active livestream downloads may run indefinitely and create a very large file. Continue?")) return;
   $("download").disabled = true; $("message").textContent = "Creating download job…";
   try {
     const response = await send("START_DOWNLOAD", { url, options: {
       outputType, height: $("quality").value || null, mp4Mode: $("mp4Mode").value, prefer60fps: settings.prefer60fps,
       bitrate: Number($("bitrate").value), embedThumbnail: $("thumbnailCover").checked, embedMetadata: settings.embedMetadata,
-      playlist: $("playlist").value === "true", useBrowserCookies: settings.useBrowserCookies, cookieBrowser: settings.cookieBrowser,
+      playlist: metadata.playlist && $("playlist").value === "true", useBrowserCookies: settings.useBrowserCookies, cookieBrowser: settings.cookieBrowser,
     }});
     $("message").textContent = `Download queued: ${response.job.title || metadata.title}`;
     setTimeout(() => api.runtime.sendMessage({ type: "OPEN_PROGRESS" }), 400);

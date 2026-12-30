@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from .formats import audio_format_selector, video_format_selector
-from .security import SUPPORTED_BROWSERS, normalize_youtube_url, sanitize_filename
+from .security import SUPPORTED_BROWSERS, scoped_url
 from .settings import load_settings
 from .ytdlp import base_options
 
@@ -40,8 +40,8 @@ class JobManager:
         self.executor = ThreadPoolExecutor(max_workers=max(1, min(4, int(self.settings["maxConcurrentJobs"]))))
 
     def create(self, url: str, options: dict) -> dict:
-        normalized = normalize_youtube_url(url)
         options = self._validate_options(options)
+        normalized = scoped_url(url, options["playlist"])
         job_id = str(uuid.uuid4())
         job = {"id": job_id, "url": normalized, "outputType": options["outputType"], "status": "queued", "progress": None}
         with self.lock:
@@ -54,6 +54,8 @@ class JobManager:
     def _validate_options(self, raw: object) -> dict:
         if not isinstance(raw, dict):
             raise ValueError("Options must be an object")
+        if type(raw.get("playlist", False)) is not bool:
+            raise ValueError("Invalid playlist scope")
         output_type = raw.get("outputType")
         if output_type not in {"mp4", "mp3", "original-audio"}:
             raise ValueError("Invalid output type")
@@ -87,62 +89,110 @@ class JobManager:
             output_type = options["outputType"]
             folder = Path(self.settings["videoFolder"] if output_type == "mp4" else self.settings["audioFolder"]).expanduser()
             folder.mkdir(parents=True, exist_ok=True)
-            template = "%(playlist_index)02d - %(title).170B [%(id)s].%(ext)s" if options["playlist"] else "%(title).180B [%(id)s].%(ext)s"
-            final_paths = []
-            ydl_options: dict = {
-                "post_hooks": [final_paths.append],
-                "outtmpl": str(folder / template), "noplaylist": not options["playlist"], "continuedl": True,
-                "nopart": not self.settings["keepPartials"], "progress_hooks": [lambda data: self._progress(job_id, event, data)],
-                "postprocessor_hooks": [lambda data: self._postprocess(job_id, event, data)], "windowsfilenames": True,
-                **base_options(), "noprogress": True,
-                "ignoreerrors": "only_download" if options["playlist"] else False,
-            }
-            if options["useBrowserCookies"]:
-                ydl_options["cookiesfrombrowser"] = (options["cookieBrowser"],)
-            if options["liveFromStart"]:
-                ydl_options["live_from_start"] = True
-            if output_type == "mp4":
-                ydl_options["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
-                # Merging needs room for the source streams and the merged file at the same time.
-                budget = None if options["height"] else max(1, (shutil.disk_usage(folder).free - DISK_RESERVE) // 2 - AUDIO_ALLOWANCE)
-                ydl_options.update({"format": video_format_selector(options["mp4Mode"], options["height"], options["prefer60fps"], budget), "merge_output_format": "mp4"})
-            elif output_type == "mp3":
-                ydl_options["format"] = audio_format_selector()
-                processors = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(options["bitrate"])}]
-                if options["embedMetadata"]:
-                    processors.append({"key": "FFmpegMetadata"})
-                if options["embedThumbnail"]:
-                    ydl_options["writethumbnail"] = True
-                    processors.append({"key": "EmbedThumbnail"})
-                ydl_options["postprocessors"] = processors
+            if options["playlist"]:
+                self._update(job_id, status="loading-metadata")
+                params = {**base_options(), "extract_flat": "in_playlist", "playlistend": 501}
+                if options["useBrowserCookies"]:
+                    params["cookiesfrombrowser"] = (options["cookieBrowser"],)
+                with yt_dlp.YoutubeDL(params) as ydl:
+                    info = ydl.extract_info(job["url"], download=False)
+                entries = list(info.get("entries") or [])
+                if len(entries) > 500 or (info.get("playlist_count") or 0) > 500:
+                    raise ValueError("Playlists over 500 items cannot be queued")
+                self._collection(job_id, options, folder, event, entries, info.get("title"))
             else:
-                ydl_options.update({"format": audio_format_selector(True), "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "best"}]})
-            self._update(job_id, status="loading-metadata")
-            with yt_dlp.YoutubeDL(ydl_options) as ydl:
-                if output_type == "mp4" and not options["playlist"]:
-                    self._check_space(folder, ydl.extract_info(job["url"], download=False))
-                info = self._download(ydl, job["url"], event)
-
-            if event.is_set():
-                raise Cancelled()
-            if not final_paths:
-                raise RuntimeError("No media was produced")
-            outputs = []
-            for name in final_paths:
-                path = Path(name).resolve()
-                if path.parent != folder.resolve():
-                    raise RuntimeError("Unexpected output destination")
-                details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"])
-                outputs.append(str(path))
-            self._update(job_id, status="completed", progress=100, outputPath=outputs[0],
-                         media=details, title=info.get("title"))
-            self.emit({"type": "JOB_COMPLETED", "job": dict(self.jobs[job_id])})
+                result = self._item(job_id, options, folder, event, job["url"])
+                self._update(job_id, status="completed", progress=100, **result)
+            if self.jobs[job_id]["status"] == "completed":
+                self.emit({"type": "JOB_COMPLETED", "job": dict(self.jobs[job_id])})
         except Cancelled:
             self._update(job_id, status="cancelled", error=None)
         except Exception as exc:
             message = self._friendly_error(exc)
             self._update(job_id, status="failed", error=message)
             self.emit({"type": "JOB_FAILED", "job": dict(self.jobs[job_id])})
+
+    def _collection(self, job_id, options, folder, event, entries, title):
+        counts = dict(total=len(entries), completed=0, failed=0, skipped=0, cancelled=0)
+        first = None
+        error = None
+        for index, entry in enumerate(entries, 1):
+            if event.is_set():
+                break
+            self._update(job_id, counts=counts.copy(), item=index)
+            if not entry or not entry.get("id") or entry.get("availability") in {"private","premium_only","subscriber_only","needs_auth"}:
+                counts["skipped"] += 1
+                continue
+            try:
+                url = scoped_url("https://www.youtube.com/watch?v=" + entry["id"], False)
+                result = self._item(job_id, options, folder, event, url, index)
+                first = first or result["outputPath"]
+                counts["completed"] += 1
+            except Cancelled:
+                event.set()
+                break
+            except Exception as exc:
+                counts["failed"] += 1
+                error = self._friendly_error(exc)
+        if event.is_set():
+            counts["cancelled"] = len(entries) - sum(counts[k] for k in ("completed","failed","skipped"))
+            state = "cancelled"
+        elif not first:
+            state = "failed"
+            error = error or "No available playlist items produced verified files"
+        else:
+            state = "completed" if counts["completed"] == len(entries) else "partial"
+        self._update(job_id, status=state, counts=counts, outputPath=first, title=title,
+                     progress=100 if state == "completed" else None, error=error)
+
+    def _item(self, job_id, options, folder, event, url, index=None):
+        import yt_dlp
+        output_type = options["outputType"]
+        template = (f"{index:02} - " if index else "") + "%(title).170B [%(id)s].%(ext)s"
+        final_paths = []
+        ydl_options: dict = {
+            "post_hooks": [final_paths.append],
+            "outtmpl": str(folder / template), "noplaylist": True, "continuedl": True,
+            "nopart": not self.settings["keepPartials"], "progress_hooks": [lambda data: self._progress(job_id, event, data)],
+            "postprocessor_hooks": [lambda data: self._postprocess(job_id, event, data)], "windowsfilenames": True,
+            **base_options(), "noprogress": True,
+            "ignoreerrors": False,
+        }
+        if options["useBrowserCookies"]:
+            ydl_options["cookiesfrombrowser"] = (options["cookieBrowser"],)
+        if options["liveFromStart"]:
+            ydl_options["live_from_start"] = True
+        if output_type == "mp4":
+            ydl_options["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
+            # Merging needs room for the source streams and the merged file at the same time.
+            budget = None if options["height"] else max(1, (shutil.disk_usage(folder).free - DISK_RESERVE) // 2 - AUDIO_ALLOWANCE)
+            ydl_options.update({"format": video_format_selector(options["mp4Mode"], options["height"], options["prefer60fps"], budget), "merge_output_format": "mp4"})
+        elif output_type == "mp3":
+            ydl_options["format"] = audio_format_selector()
+            processors = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(options["bitrate"])}]
+            if options["embedMetadata"]:
+                processors.append({"key": "FFmpegMetadata"})
+            if options["embedThumbnail"]:
+                ydl_options["writethumbnail"] = True
+                processors.append({"key": "EmbedThumbnail"})
+            ydl_options["postprocessors"] = processors
+        else:
+            ydl_options.update({"format": audio_format_selector(True), "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "best"}]})
+        self._update(job_id, status="loading-metadata")
+        with yt_dlp.YoutubeDL(ydl_options) as ydl:
+            if output_type == "mp4":
+                self._check_space(folder, ydl.extract_info(url, download=False))
+            info = self._download(ydl, url, event)
+
+        if event.is_set():
+            raise Cancelled()
+        if len(final_paths) != 1:
+            raise RuntimeError("Expected one finished media file")
+        path = Path(final_paths[0]).resolve()
+        if path.parent != folder.resolve():
+            raise RuntimeError("Unexpected output destination")
+        details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"])
+        return dict(outputPath=str(path), media=details, title=info.get("title"))
 
     @staticmethod
     def _download(ydl, url: str, event: threading.Event) -> dict:
@@ -210,7 +260,7 @@ class JobManager:
 
     def remove_completed(self) -> None:
         with self.lock:
-            for key in [key for key, job in self.jobs.items() if job["status"] in {"completed", "failed", "cancelled"}]:
+            for key in [key for key, job in self.jobs.items() if job["status"] in {"completed", "partial", "failed", "cancelled"}]:
                 self.jobs.pop(key, None); self.job_options.pop(key, None); self.cancel_events.pop(key, None)
 
     @staticmethod

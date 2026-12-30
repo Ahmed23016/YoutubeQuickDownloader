@@ -23,13 +23,18 @@ with tempfile.TemporaryDirectory() as t:
         manager=JobManager(lambda e:None,dict(videoFolder=folder,audioFolder=folder,keepPartials=True,maxConcurrentJobs=1))
         def extract(self,url,download=True,**kw):
             item=dict(extractor='fixture',extractor_key='Fixture',id='testclip123',title='fixture',formats=[f.copy() for f in formats])
-            data=dict(_type='playlist',id='list',extractor='fixture',extractor_key='Fixture',webpage_url='https://www.youtube.com/playlist?list=PLfixture',title='collection',entries=[item] if formats else []) if pl else item
+            data=dict(_type='playlist',id='list',extractor='fixture',extractor_key='Fixture',webpage_url='https://www.youtube.com/playlist?list=PLfixture',title='collection',entries=[item] if formats else []) if pl and "/playlist?" in url else item
             return self.process_ie_result(data,download=download)
         with patch.object(yt_dlp.YoutubeDL,'extract_info',extract):
-            manager.create('https://www.youtube.com/watch?v=testclip123',dict(outputType=kind,mp4Mode='best' if i in (3,4) else 'compatible',playlist=pl,embedThumbnail=False,bitrate=[128,192,256,320][i%4] if i>=6 else 192))
+            manager.create('https://www.youtube.com/playlist?list=PLfixture' if pl else 'https://www.youtube.com/watch?v=testclip123',dict(outputType=kind,mp4Mode='best' if i in (3,4) else 'compatible',playlist=pl,embedThumbnail=False,bitrate=[128,192,256,320][i%4] if i>=6 else 192))
             manager.executor.shutdown()
         job=manager.list()[0]
         print(i,kind,job['status'],job.get('error'),Path(job.get('outputPath') or '').name)
+        if pl:
+            assert job["counts"]["completed"] == int(i == 4)
+            assert job["status"] == ("completed" if i == 4 else "failed")
+            if i == 4: assert Path(job["outputPath"]).is_file()
+            else: assert not job.get("outputPath")
         if not pl:
             assert job["status"] == "completed", job
             path = Path(job["outputPath"])

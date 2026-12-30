@@ -63,7 +63,7 @@
       }
       if (enabled("selectionMode")) {
         const pick = document.createElement("button");
-        pick.className = "yqd-thumbnail-select"; pick.type = "button"; pick.hidden = !selecting;
+        pick.dataset.url = url; pick.className = "yqd-thumbnail-select"; pick.type = "button"; pick.hidden = !selecting;
         pick.title = "Select video"; pick.setAttribute("aria-label", "Select video"); pick.textContent = "✓";
         pick.onclick = event => {
           event.preventDefault(); event.stopPropagation();
@@ -96,13 +96,18 @@
       /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).onclick = async event => {
         const button = /** @type {HTMLButtonElement} */(event.currentTarget);
         if (!selected.size) return;
-        button.disabled = true; updateToolbar("Queueing…");
+        if (selected.size > 50) { updateToolbar("Select at most 50 per batch. All selections retained."); return; }
+        updateToolbar("Queueing…"); button.disabled = true;
         try {
           const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...selected] });
-          updateToolbar(`${response.queued} queued${response.failed ? `, ${response.failed} failed` : ""}`);
-          selected.clear(); document.querySelectorAll(".yqd-thumbnail-select.selected").forEach(item => item.classList.remove("selected"));
+          const accepted = response.results.filter(item => item.queued);
+          for (const item of accepted) selected.delete(item.url);
+          document.querySelectorAll(".yqd-thumbnail-select.selected").forEach(item => {
+            if (!selected.has(/** @type {HTMLElement} */(item).dataset.url)) item.classList.remove("selected");
+          });
+          updateToolbar(accepted.length + " queued, " + selected.size + " still selected");
         } catch (error) { updateToolbar(error.message || "Could not queue downloads"); }
-        button.disabled = false;
+        button.disabled = selected.size === 0;
       };
       document.body.append(toolbar);
     }

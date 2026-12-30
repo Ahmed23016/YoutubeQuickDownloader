@@ -98,15 +98,16 @@ api.runtime.onMessage.addListener((message, _sender) => {
     return Promise.resolve({ ok: true });
   }
   if (message.type === "BATCH_DOWNLOAD") {
-    const urls = [...new Set(Array.isArray(message.urls) ? message.urls : [])].slice(0, 50);
+    const urls = [...new Set(Array.isArray(message.urls) ? message.urls : [])];
+    if (urls.length > 50) return Promise.reject(new Error("Select at most 50 videos per batch"));
     return api.storage.local.get("settings").then(async result => {
       const options = defaultOptions(result.settings || {});
-      let queued = 0, failed = 0;
+      const results = [];
       for (const url of urls) {
-        try { await request("START_DOWNLOAD", { url, options }); queued += 1; }
-        catch { failed += 1; }
+        try { await request("START_DOWNLOAD", { url, options }); results.push({ url, queued: true }); }
+        catch (error) { results.push({ url, queued: false, error: error.message }); }
       }
-      return { queued, failed };
+      return { results };
     });
   }
   return false;

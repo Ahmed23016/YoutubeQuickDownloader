@@ -66,3 +66,15 @@ def validate_request(message: object) -> dict:
     if msg_type != "PING" and (not isinstance(request_id, str) or len(request_id) > 128):
         raise ValidationError("Invalid requestId")
     return message
+
+
+def scoped_url(url: str, playlist: bool) -> str:
+    parsed = urlparse(normalize_youtube_url(url))
+    query = parse_qs(parsed.query)
+    if playlist:
+        if not query.get("list"):
+            raise ValidationError("Choose a playlist URL for the entire playlist")
+        return "https://www.youtube.com/playlist?" + urlencode({"list": query["list"][0]})
+    if parsed.path == "/playlist" or (parsed.path == "/watch" and not query.get("v")):
+        raise ValidationError("No current video. Choose Entire playlist explicitly")
+    return urlunparse(parsed._replace(query=urlencode({"v":query["v"][0]}) if parsed.path == "/watch" else ""))
