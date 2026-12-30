@@ -37,5 +37,8 @@ def extract_metadata(url: str, use_cookies: bool = False, cookie_browser: str | 
         "playlistTitle": info.get("title") if entries is not None else representative.get("playlist_title"),
         "playlistCount": len(entries) if entries is not None else None,
         "qualities": available_qualities(representative),
+        "audioBytes": max((f.get("filesize") or f.get("filesize_approx") or 0
+                           for f in representative.get("formats") or []
+                           if f.get("vcodec") == "none" and f.get("acodec") not in (None,"none")), default=0),
         "audioAvailable": any(f.get("acodec") not in (None, "none") for f in representative.get("formats") or []),
     }

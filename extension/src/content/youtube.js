@@ -2,7 +2,7 @@
   const api = globalThis.browser || globalThis.chrome;
   const LINK_SELECTOR = 'a#thumbnail[href],a.yt-lockup-view-model__content-image[href],a.reel-item-endpoint[href]';
   let lastUrl = "";
-  let settings = {};
+  let settings = {extensionEnabled:false};
   let hoveredUrl = null;
   let selecting = false;
   const selected = new Set();
@@ -24,7 +24,11 @@
   }
 
   function sendDownload(url, quick = false) {
-    return api.runtime.sendMessage({ type: "CONTENT_DOWNLOAD", url, quick });
+    if (quick && !settings.quickDownload) quick = false;
+    if (quick && enabled("warnLarge") && !confirm("Size unknown. This may be a large or live download. Queue current video?")) return;
+    return api.runtime.sendMessage({ type: "CONTENT_DOWNLOAD", url, quick }).then(reply=>{
+      if (reply?.requestError || reply?.reason) globalThis.alert(reply.requestError || reply.reason);
+    }).catch(error=>globalThis.alert(error.message));
   }
 
   function injectWatchButton() {
@@ -97,6 +101,7 @@
         const button = /** @type {HTMLButtonElement} */(event.currentTarget);
         if (!selected.size) return;
         if (selected.size > 50) { updateToolbar("Select at most 50 per batch. All selections retained."); return; }
+        if (enabled("warnLarge") && !confirm("Queue " + selected.size + " current videos? Sizes unknown. Live streams may run indefinitely.")) return;
         updateToolbar("Queueing…"); button.disabled = true;
         try {
           const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...selected] });
@@ -152,5 +157,5 @@
     if (!enabled("extensionEnabled") || !enabled("downloadButton")) document.getElementById("yqd-download-button")?.remove();
     tick();
   });
-  addEventListener("yt-navigate-finish", tick); tick();
+  addEventListener("yt-navigate-finish", tick);
 })();

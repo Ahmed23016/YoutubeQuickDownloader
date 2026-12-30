@@ -245,6 +245,10 @@ class JobManager:
             raise RuntimeError("Unexpected output destination")
         self._update(job_id, status="finalizing")
         details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"])
+        if output_type == "mp4" and options["height"]:
+            if not details["height"] or details["height"] > options["height"]:
+                raise RuntimeError("The output exceeds the requested maximum height")
+            details["requestedHeight"] = options["height"]
         return dict(outputPath=str(path), media=details, title=info.get("title"))
 
     @staticmethod

@@ -49,7 +49,7 @@ function render() {
     if (c) add(card,"p","",c.completed+"/"+c.total+" verified · "+c.skipped+" skipped · "+c.failed+" failed · "+c.cancelled+" cancelled");
     if (j.media) {
       const m = j.media;
-      add(card,"p","",[m.container,m.video,m.audio,m.height && m.height+"p",m.fps && m.fps+" fps"].filter(Boolean).join(" · "));
+      add(card,"p","",[m.container,m.video,m.audio,m.requestedHeight && "limit "+m.requestedHeight+"p",m.height && m.height+"p",m.fps && m.fps+" fps"].filter(Boolean).join(" · "));
     }
     if (j.error) add(card,"p","",j.error);
     const actions = add(card,"div","actions");

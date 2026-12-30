@@ -1,3 +1,4 @@
+if (!globalThis.yqdPolicy) globalThis.importScripts("../shared/policy.js");
 const api = globalThis.browser || globalThis.chrome;
 const HOST = "com.youtube_quick_downloader";
 let port = null;
@@ -67,20 +68,16 @@ function exchange(type, payload, requestId) {
   });
 }
 
-function defaultOptions(settings) {
-  return {
-    outputType: settings.defaultOutputType || "mp4", height: settings.defaultQuality === "best" ? null : settings.defaultQuality,
-    mp4Mode: settings.mp4Mode || "best", prefer60fps: Boolean(settings.prefer60fps), bitrate: settings.mp3Bitrate || 320,
-    embedThumbnail: settings.embedThumbnail !== false, embedMetadata: settings.embedMetadata !== false,
-    useBrowserCookies: Boolean(settings.useBrowserCookies), cookieBrowser: settings.cookieBrowser || "firefox",
-  };
-}
+const defaultOptions = globalThis.yqdPolicy.options;
 
-function openDownloadUi(url) {
-  api.storage.session?.set({ selectedUrl: url });
+async function openDownloadUi(url) {
+  await api.storage.session?.set({ selectedUrl: url });
   const action = api.action || api.browserAction;
-  if (action?.openPopup) action.openPopup().catch?.(() => api.tabs.create({ url: api.runtime.getURL(`popup/index.html?url=${encodeURIComponent(url)}`) }));
-  else api.tabs.create({ url: api.runtime.getURL(`popup/index.html?url=${encodeURIComponent(url)}`) });
+  if (action?.openPopup && api.storage.session) {
+    try { await action.openPopup(); return; } catch { /* Firefox may require a direct gesture. */ }
+  }
+  await api.storage.session?.remove("selectedUrl");
+  await api.tabs.create({url:api.runtime.getURL("popup/index.html?url="+encodeURIComponent(url))});
 }
 
 async function resetContextMenu() {
@@ -104,7 +101,7 @@ function handle(message) {
     if (message.quick) {
       return api.storage.local.get("settings").then(result => {
         const settings = /** @type {any} */(result.settings || {});
-        if (!settings.quickDownload) return { ok: false, reason: "Quick download is disabled" };
+        if (!globalThis.yqdPolicy.normalize(settings).quickDownload || settings.extensionEnabled === false) return { ok: false, reason: "Quick download is disabled" };
         const now = Date.now(), previous = quickClicks.get(message.url) || 0;
         if (now - previous < 2000) return { ok: false, reason: "Duplicate click ignored" };
         quickClicks.set(message.url, now);
@@ -118,6 +115,7 @@ function handle(message) {
     const urls = [...new Set(Array.isArray(message.urls) ? message.urls : [])];
     if (urls.length > 50) return Promise.reject(new Error("Select at most 50 videos per batch"));
     return api.storage.local.get("settings").then(async result => {
+      if (result.settings?.extensionEnabled === false) throw new Error("Page actions disabled");
       const options = defaultOptions(result.settings || {});
       const results = [];
       for (const url of urls) {

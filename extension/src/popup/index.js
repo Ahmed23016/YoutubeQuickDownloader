@@ -38,7 +38,13 @@ function configureMethods() {
     const field = /** @type {HTMLInputElement} */(input);
     field.checked = Boolean(settings[field.dataset.method]);
     field.onchange = async () => {
-      settings = await saveSettings({ ...settings, [field.dataset.method]: field.checked });
+      try {
+        settings = await saveSettings({ [field.dataset.method]: field.checked });
+      } catch {
+        field.checked = !field.checked;
+        $("methodSaved").textContent = "Could not save this preference";
+        return;
+      }
       applyMethodVisibility();
       $("methodSaved").textContent = "Saved";
       setTimeout(() => { $("methodSaved").textContent = ""; }, 1200);
@@ -103,7 +109,7 @@ async function load() {
   $("bitrate").value = String(settings.mp3Bitrate);
   $("thumbnailCover").checked = settings.embedThumbnail;
   $("originalTab").hidden = !settings.originalAudio;
-  setType(settings.defaultOutputType === "original-audio" && !settings.originalAudio ? "mp4" : settings.defaultOutputType);
+  setType(globalThis.yqdPolicy.options(settings).outputType);
   configureMethods();
   await detectClipboard();
   await loadMedia(await activeUrl());
@@ -116,18 +122,47 @@ function render(data) {
   $("facts").innerHTML = [duration(data.duration), pageType(url), data.id && `ID ${data.id}`, data.isLive && "Live", data.playlist && `${data.playlistCount ?? "?"} items`]
     .filter(Boolean).map(value => `<span>${escapeHtml(value)}</span>`).join("");
   const quality = $("quality");
-  quality.innerHTML = '<option value="">Best available</option>' + data.qualities.map(item => `<option value="${item.height}">${item.height}p${item.fps >= 50 ? ` ${item.fps} FPS` : ""} · ${item.codec || "unknown"}${item.hdr ? " · HDR" : ""}</option>`).join("");
-  if (settings.defaultQuality !== "best" && data.qualities.some(item => String(item.height) === String(settings.defaultQuality))) quality.value = String(settings.defaultQuality);
+  const heights = new Set(data.qualities.map(item => Number(item.height)));
+  if (settings.defaultQuality !== "best") heights.add(Number(settings.defaultQuality));
+  quality.replaceChildren(document.createElement("option"));
+  quality.firstChild.value = "";
+  quality.firstChild.textContent = "Best available";
+  for (const height of [...heights].sort((a,b)=>b-a)) {
+    const option = document.createElement("option");
+    option.value = String(height);
+    option.textContent = "Up to " + height + "p" + (data.qualities.some(q=>q.height===height) ? "" : " (saved limit)");
+    quality.append(option);
+  }
+  quality.value = settings.defaultQuality === "best" ? "" : settings.defaultQuality;
   $("playlistOptions").hidden = !data.playlist;
   $("playlist").disabled = Boolean(data.playlistOnly);
   $("playlist").value = data.playlist && (data.playlistOnly || settings.playlistDefault === "all") ? "true" : "false";
   $("liveWarning").hidden = !data.isLive; $("message").textContent = "Ready to download";
-  $("download").disabled = false;
+  refreshSummary();
 }
+
+function selectedOptions() {
+  return {...globalThis.yqdPolicy.options(settings), outputType, height:Number($("quality").value)||null,
+    mp4Mode:$("mp4Mode").value, bitrate:Number($("bitrate").value), embedThumbnail:$("thumbnailCover").checked,
+    playlist:Boolean(metadata?.playlist && $("playlist").value === "true")};
+}
+
+function refreshSummary() {
+  if (!metadata) return;
+  const opts = selectedOptions();
+  const {bytes} = globalThis.yqdPolicy.summary(metadata, opts);
+  const scope = opts.playlist ? "Entire playlist · per-item limits" : "One item";
+  const size = bytes ? "Approx. " + Math.ceil(bytes/1048576) + " MiB (estimate)" : "Size unknown";
+  $("estimate").textContent = scope + " · " + size;
+  $("download").disabled = false;
+  $("download").textContent = opts.playlist ? "Download entire playlist" : "Download one item";
+}
+for (const id of ["quality","mp4Mode","playlist","bitrate"]) $(id).onchange = refreshSummary;
 
 function escapeHtml(value) { const node = document.createElement("div"); node.textContent = String(value); return node.innerHTML; }
 function setType(type) {
   outputType = type;
+  refreshSummary();
   document.querySelectorAll("button[data-type]").forEach(button => button.classList.toggle("active", /** @type {HTMLElement} */(button).dataset.type === type));
   $("videoOptions").hidden = type !== "mp4"; $("audioOptions").hidden = type !== "mp3"; $("originalOptions").hidden = type !== "original-audio";
 }
@@ -137,20 +172,20 @@ $("urlForm").onsubmit = event => { event.preventDefault(); loadMedia($("urlInput
 $("clipboard").onclick = () => copiedUrl && loadMedia(copiedUrl);
 $("download").onclick = async () => {
   if (!metadata) return;
-  if (metadata.playlist && $("playlist").value === "true" && !confirm("Download the entire playlist (up to 500 items)? Unavailable entries will be counted and skipped.")) return;
-  if (metadata?.isLive && settings.warnLarge && !confirm("Active livestream downloads may run indefinitely and create a very large file. Continue?")) return;
+  const options = selectedOptions();
+  const version = loadVersion;
+  if (options.playlist && !confirm("Download the entire playlist (up to 500 items)? May include large files or indefinite live streams. Unavailable entries count as skipped or failed.")) return;
+  if (!options.playlist && settings.warnLarge && globalThis.yqdPolicy.summary(metadata, options).warn &&
+      !confirm(metadata.isLive ? "Active livestreams may run indefinitely. Continue?" : "Large or unknown size. Allow extra space for processing. Continue?")) return;
   $("download").disabled = true; $("message").textContent = "Creating download job…";
   try {
-    const response = await send("START_DOWNLOAD", { url, options: {
-      outputType, height: $("quality").value || null, mp4Mode: $("mp4Mode").value, prefer60fps: settings.prefer60fps,
-      bitrate: Number($("bitrate").value), embedThumbnail: $("thumbnailCover").checked, embedMetadata: settings.embedMetadata,
-      playlist: metadata.playlist && $("playlist").value === "true", useBrowserCookies: settings.useBrowserCookies, cookieBrowser: settings.cookieBrowser,
-    }});
+    const response = await send("START_DOWNLOAD", { url, options });
+    if (version !== loadVersion) return;
     $("message").textContent = `Download queued: ${response.job.title || metadata.title}`;
     setTimeout(() => api.runtime.sendMessage({ type: "OPEN_PROGRESS" }), 400);
-  } catch (error) { $("message").textContent = error.message; $("download").disabled = false; }
+  } catch (error) { if (version !== loadVersion) return; $("message").textContent = error.message; $("download").disabled = false; }
 };
 $("progress").onclick = () => api.runtime.sendMessage({ type: "OPEN_PROGRESS" });
 $("settings").onclick = () => api.runtime.sendMessage({ type: "OPEN_OPTIONS" });
 $("setup").onclick = () => api.tabs.create({ url: api.runtime.getURL("docs/installation.html") });
-load();
+load().catch(()=>{ $("loading").hidden = true; nativeStatus(false,"Could not load preferences or active tab"); });
