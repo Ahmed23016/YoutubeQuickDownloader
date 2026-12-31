@@ -2,24 +2,24 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, urlparse
 
+from .media_tools import MediaTools, require_media_tools
 from .formats import available_qualities
 from .security import SUPPORTED_BROWSERS, normalize_youtube_url, scoped_url
-from .ytdlp import base_options
+from .ytdlp import open_ydl
 
 
-def extract_metadata(url: str, use_cookies: bool = False, cookie_browser: str | None = None) -> dict:
-    import yt_dlp
-
+def extract_metadata(url: str, use_cookies: bool = False, cookie_browser: str | None = None,
+                     tools: MediaTools | None = None) -> dict:
     normalized = normalize_youtube_url(url)
     parsed = urlparse(normalized)
     query = parse_qs(parsed.query)
     only = parsed.path == "/playlist" or (parsed.path == "/watch" and not query.get("v"))
-    options: dict = {**base_options(), "skip_download": True, "extract_flat": "in_playlist", "noplaylist": not only, "playlistend": 501}
+    options: dict = {"skip_download": True, "extract_flat": "in_playlist", "noplaylist": not only, "playlistend": 501}
     if use_cookies:
         if cookie_browser not in SUPPORTED_BROWSERS:
             raise ValueError("Unsupported cookie browser")
         options["cookiesfrombrowser"] = (cookie_browser,)
-    with yt_dlp.YoutubeDL(options) as ydl:
+    with open_ydl(tools or require_media_tools(), options) as ydl:
         info = ydl.extract_info(scoped_url(normalized, only), download=False)
     entries = info.get("entries") if isinstance(info, dict) else None
     representative = info

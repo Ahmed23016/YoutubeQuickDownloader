@@ -5,8 +5,19 @@ from unittest.mock import patch
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 sys.path.insert(0,os.getcwd())
 from native.app.jobs import JobManager
+from native.app.media_tools import require_media_tools
+
+media_tools = require_media_tools()
 
 import yt_dlp
+from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
+
+
+def assert_postprocessing_tools(downloader):
+    for postprocessor in (FFmpegPostProcessor(downloader), FFmpegPostProcessor()):
+        assert Path(postprocessor._paths["ffmpeg"]) == media_tools.ffmpeg
+        assert Path(postprocessor._paths["ffprobe"]) == media_tools.ffprobe
+
 print(yt_dlp.version.__version__)
 class Handler(SimpleHTTPRequestHandler):
     failures = 0
@@ -24,7 +35,7 @@ with tempfile.TemporaryDirectory() as t:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     base='http://127.0.0.1:%s/'%server.server_port
     for name,args in [('a.webm','-f lavfi -i anoisesrc=seed=1 -c:a libopus'),('v.mp4','-f lavfi -i testsrc2=s=320x240 -c:v libx264'),('c.webm','-f lavfi -i testsrc2=s=320x240 -f lavfi -i anoisesrc=seed=2 -c:a libopus -c:v libvpx-vp9'),('b.m4a','-f lavfi -i anoisesrc=seed=3 -c:a aac')]:
-        subprocess.run(['ffmpeg','-loglevel','error',*args.split(),'-t','2',str(p/name)],check=True)
+        subprocess.run([media_tools.ffmpeg,'-loglevel','error',*args.split(),'-t','2',str(p/name)],check=True)
     tracks = {}
     for name,ac,vc in [('a.webm','opus','none'),('b.m4a','mp4a.40.2','none'),('v.mp4','none','avc1.4d'),('c.webm','opus','vp9')]:
         tracks[name[0]]=dict(url=base+name,format_id=name[0],acodec=ac,vcodec=vc,height=240 if vc!='none' else None)
@@ -33,6 +44,7 @@ with tempfile.TemporaryDirectory() as t:
         folder=p/str(i)
         manager=JobManager(lambda e:None,dict(videoFolder=folder,audioFolder=folder,keepPartials=True,maxConcurrentJobs=1))
         def extract(self,url,download=True,**kw):
+            assert_postprocessing_tools(self)
             item=dict(extractor='fixture',extractor_key='Fixture',id='testclip123',title='fixture',formats=[f.copy() for f in formats])
             data=dict(_type='playlist',id='list',extractor='fixture',extractor_key='Fixture',webpage_url='https://www.youtube.com/playlist?list=PLfixture',title='collection',entries=[item] if formats else []) if pl and "/playlist?" in url else item
             return self.process_ie_result(data,download=download)
@@ -56,7 +68,7 @@ with tempfile.TemporaryDirectory() as t:
             if i >= 6: assert int(job["media"]["bitrate"]) == [128,192,256,320][i%4]*1000
         for file in folder.iterdir():
             if not file.is_file(): continue
-            out=subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_name,bit_rate:format=format_name','-of','compact',file])
+            out=subprocess.check_output([media_tools.ffprobe,'-v','error','-show_entries','stream=codec_name,bit_rate:format=format_name','-of','compact',file])
             print(file.name,out.decode().strip())
     # A combined VP9/Opus representation is not a compatible MP4 fallback.
     pl, formats = False, [c]
@@ -88,7 +100,7 @@ with tempfile.TemporaryDirectory() as t:
         else: assert stages[-1] == "completed" and "retrying" in stages
     for height, fps in [(240, 60), (360, 30)]:
         source = p / f"{fps}.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=320x{height}:r={fps}",
+        subprocess.run([media_tools.ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=320x{height}:r={fps}",
                         "-f", "lavfi", "-i", "sine", "-t", "2", "-c:v", "libx264", "-c:a", "aac",
                         "-movflags", "+faststart", source], check=True)
     raw = source.read_bytes()
@@ -121,11 +133,11 @@ with tempfile.TemporaryDirectory() as t:
             assert (result["media"]["height"], result["media"]["fps"]) == ((240,"60/1") if prefer else (360,"30/1"))
     def remux(name, *args):
         path = p / (name + ".mp4")
-        subprocess.run(["ffmpeg", "-v", "error", *args, "-c", "copy", path], check=True)
+        subprocess.run([media_tools.ffmpeg, "-v", "error", *args, "-c", "copy", path], check=True)
 
     source = p / "30.mp4"
     alternate = p / "alternate.m4a"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=700",
+    subprocess.run([media_tools.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=700",
                     "-t", "12", "-c:a", "aac", alternate], check=True)
     remux("alternate-track", "-i", source, "-i", alternate, "-map", "0", "-map", "1:a")
     for offset in ("1.5", "12"):

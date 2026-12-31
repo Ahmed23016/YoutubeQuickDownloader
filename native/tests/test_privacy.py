@@ -31,7 +31,7 @@ class PrivacyTests(unittest.TestCase):
     def test_no_exception_echo(self):
         output, errors = io.BytesIO(), io.StringIO()
         host = NativeHost(io.BytesIO(),output)
-        with patch("native.app.main.require_media_tools"), \
+        with patch("native.app.jobs.require_media_tools"), \
                 patch("native.app.main.extract_metadata", side_effect=Exception("test-marker")), redirect_stderr(errors):
             host.handle(dict(type="GET_METADATA", requestId="m",url="https://youtu.be/fixture"))
             host.metadata_pool.shutdown()
@@ -62,6 +62,7 @@ class PrivacyTests(unittest.TestCase):
                 params["post_hooks"][0](str(outside))
                 return MagicMock()
             ydl.YoutubeDL.side_effect = factory
-            with patch.dict("sys.modules", {"yt_dlp":ydl}), self.assertRaisesRegex(RuntimeError, "destination"):
+            with patch.dict("sys.modules", {"yt_dlp":ydl}), patch.object(manager, "media_tools"), \
+                    self.assertRaisesRegex(RuntimeError, "destination"):
                 manager._transfer("fixture",options,root,Event(),"fixture",None)
             self.assertEqual(outside.read_bytes(),b"fixture")

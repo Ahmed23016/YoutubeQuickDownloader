@@ -7,6 +7,7 @@ from unittest.mock import patch, Mock
 
 from native.app.jobs import Cancelled, JobManager
 from native.app.main import NativeHost
+from native.app.media_tools import MediaTools
 from native.app.protocol import iter_messages
 
 URL = "https://www.youtube.com/watch?v=testclip123"
@@ -15,7 +16,8 @@ OPTIONS = {"outputType":"mp4"}
 
 class ControlTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("native.app.main.require_media_tools", return_value=("7.1", "7.1")))
+        self.enterContext(patch("native.app.jobs.require_media_tools",
+                                return_value=MediaTools(Path("ffmpeg"), Path("ffprobe"), "7.1", "7.1")))
         self.manager = JobManager(lambda e:None, {"maxConcurrentJobs":1})
         self.event = threading.Event()
 
@@ -84,9 +86,6 @@ class ControlTests(unittest.TestCase):
         path.write_bytes(b"fixture")
         return {"outputPath": str(path)}
 
-    # These scheduling probes replace the entire transfer. Keep the unit suite
-    # runnable before installing the separate media integration dependencies.
-    @patch.dict("sys.modules", {"yt_dlp": Mock()})
     def test_slow_start_ack_after_completion(self):
         output = io.BytesIO()
         host = NativeHost(io.BytesIO(), output)
@@ -106,7 +105,6 @@ class ControlTests(unittest.TestCase):
                          [("JOB_UPDATE", "completed"), ("JOB_COMPLETED", "completed"), ("JOB_CREATED", "queued")])
         self.assertGreater(replies[-2]["job"]["revision"], replies[-1]["job"]["revision"])
 
-    @patch.dict("sys.modules", {"yt_dlp": Mock()})
     def test_cancel_at_publication(self):
         for before in (False, True):
             with TemporaryDirectory() as tmp:

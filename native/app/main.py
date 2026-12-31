@@ -7,7 +7,7 @@ import threading
 
 from . import __version__
 from .jobs import JobManager
-from .media_tools import MediaDependencyError, require_media_tools
+from .media_tools import MediaDependencyError, MediaTools
 from .metadata import extract_metadata
 from .protocol import ProtocolError, iter_messages, write_message
 from .security import ValidationError, validate_request
@@ -22,10 +22,10 @@ class NativeHost:
         self.metadata_pool = ThreadPoolExecutor(max_workers=2)
         self.slots = threading.BoundedSemaphore(4)
 
-    def _metadata(self, message):
+    def _metadata(self, message, tools: MediaTools):
         request_id = message["requestId"]
         try:
-            data = extract_metadata(message.get("url", ""), bool(message.get("useBrowserCookies")), message.get("cookieBrowser"))
+            data = extract_metadata(message.get("url", ""), bool(message.get("useBrowserCookies")), message.get("cookieBrowser"), tools)
             self.send({"type": "METADATA", "requestId": request_id, "data": data})
         except Exception as exc:
             self.send({"type":"ERROR", "requestId":request_id, "code":"METADATA_ERROR",
@@ -44,14 +44,14 @@ class NativeHost:
         try:
             message = validate_request(raw)
             kind = message["type"]
-            if kind in {"GET_METADATA", "START_DOWNLOAD", "RETRY_JOB"}:
-                require_media_tools()
+            if kind in {"PING", "GET_METADATA", "START_DOWNLOAD", "RETRY_JOB"}:
+                tools = self.jobs.media_tools()
             if kind == "PING":
-                self.send({"type": "PONG", "requestId": message.get("requestId"), "versions": versions()})
+                self.send({"type": "PONG", "requestId": message.get("requestId"), "versions": versions(tools)})
             elif kind == "GET_METADATA":
                 if not self.slots.acquire(blocking=False):
                     raise ValueError("Metadata queue busy. Try again shortly")
-                self.metadata_pool.submit(self._metadata, message)
+                self.metadata_pool.submit(self._metadata, message, tools)
             elif kind == "START_DOWNLOAD":
                 job = self.jobs.create(message.get("url", ""), message.get("options"), request_id)
                 self.send({"type": "JOB_CREATED", "requestId": request_id, "job": job})
@@ -86,13 +86,12 @@ class NativeHost:
             self.metadata_pool.shutdown(wait=True, cancel_futures=True)
 
 
-def versions() -> dict:
-    ffmpeg, ffprobe = require_media_tools()
+def versions(tools: MediaTools) -> dict:
     try:
         import yt_dlp
         ytdlp = yt_dlp.version.__version__
     except Exception: ytdlp = "not found"
-    return {"companion": __version__, "ytDlp": ytdlp, "ffmpeg": ffmpeg, "ffprobe": ffprobe}
+    return {"companion": __version__, "ytDlp": ytdlp, "ffmpeg": tools.ffmpeg_version, "ffprobe": tools.ffprobe_version}
 
 
 def friendly_error(exc: Exception) -> str:

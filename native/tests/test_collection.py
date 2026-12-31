@@ -13,7 +13,7 @@ class PlaylistTests(unittest.TestCase):
         ydl = MagicMock()
         extract = ydl.YoutubeDL.return_value.__enter__.return_value.extract_info
         extract.return_value = {"id":"current"}
-        with patch.dict("sys.modules", {"yt_dlp":ydl}):
+        with patch.dict("sys.modules", {"yt_dlp":ydl}), patch("native.app.metadata.require_media_tools"):
             meta = extract_metadata("https://www.youtube.com/watch?v=current&list=PLabc")
             self.assertTrue(meta["playlist"])
             self.assertFalse(meta["playlistOnly"])

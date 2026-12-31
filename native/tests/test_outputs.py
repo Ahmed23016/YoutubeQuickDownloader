@@ -5,10 +5,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch, Mock
 
 from native.app.jobs import JobManager
+from native.app.media_tools import MediaTools
 
 
 class OutputTests(unittest.TestCase):
     def setUp(self):
+        tools = MediaTools(Path("fixture/ffmpeg"), Path("fixture/ffprobe"), "7.1", "7.1")
+        self.enterContext(patch("native.app.jobs.require_media_tools", return_value=tools))
+        self.tools = tools
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -58,8 +62,9 @@ class OutputTests(unittest.TestCase):
                 audio_end = "0.5" if short == "audio" else "1.98"
                 video_end = "0.5" if short == "video" else "1.96"
                 def run(command, **_):
-                    if command[0] == "ffprobe":
+                    if command[0] == self.tools.ffprobe:
                         return probe
+                    self.assertEqual(command[0], self.tools.ffmpeg)
                     for kind, contents in [("a", f"0 960\n{audio_end} 960\n"),
                                            ("v", f"0\n{video_end}\n")]:
                         Path(command[command.index(f"-stats_enc_pre:{kind}") + 1]).write_text(contents)

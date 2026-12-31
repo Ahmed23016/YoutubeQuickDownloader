@@ -9,7 +9,7 @@ class HostTests(unittest.TestCase):
         output = io.BytesIO(); host = NativeHost(io.BytesIO(), output); host.handle(request); output.seek(0); return read_message(output)
 
     def test_ping(self):
-        with patch("native.app.main.versions", return_value={"companion":"x","ytDlp":"y","ffmpeg":"z","ffprobe":"z"}):
+        with patch("native.app.jobs.require_media_tools"), patch("native.app.main.versions", return_value={"companion":"x","ytDlp":"y","ffmpeg":"z","ffprobe":"z"}):
             self.assertEqual(self.host_response({"type":"PING","requestId":"1"})["type"], "PONG")
 
     def test_unknown_request(self):

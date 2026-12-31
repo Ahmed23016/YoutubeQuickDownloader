@@ -2,7 +2,7 @@
 
 The local development version is 0.1.0. Build checks compare the package, Firefox, Chromium and native versions. A historical Git subject is not a release number.
 
-Install Python 3.11 with the Windows py launcher, Node.js 22 or newer, FFmpeg and ffprobe 7.1 or newer on PATH. Use a release build that includes both tools. Close active jobs and browser processes before changing a companion. From the project root run npm ci, npm run build and then:
+Install Python 3.11 with the Windows py launcher, Node.js 22 or newer, FFmpeg and ffprobe 7.1 or newer on PATH. Use a release build with both executables in the same directory on PATH. On Windows, PATH must select ffmpeg.exe and ffprobe.exe directly. Remove higher-priority batch wrappers or entries from another FFmpeg installation. Close active jobs and browser processes before changing a companion. From the project root run npm ci, npm run build and then:
 
 ~~~powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1

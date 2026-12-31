@@ -13,11 +13,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
-from .media_tools import DECODE_OPTIONS, NULL_OUTPUT_OPTIONS, PROBE_OPTIONS, VIDEO_TIMING_OPTIONS, timing_stats
+from .media_tools import (
+    DECODE_OPTIONS, NULL_OUTPUT_OPTIONS, PROBE_OPTIONS, VIDEO_TIMING_OPTIONS,
+    MediaTools, require_media_tools, timing_stats,
+)
 from .formats import audio_format_selector, video_format_selector
 from .security import SUPPORTED_BROWSERS, ValidationError, scoped_url
 from .settings import load_settings
-from .ytdlp import base_options
+from .ytdlp import open_ydl
 
 DISK_RESERVE = 1024 ** 3
 AUDIO_ALLOWANCE = 512 * 1024 ** 2
@@ -46,11 +49,19 @@ class JobManager:
         self.verified = {}
         self.cancel_events: dict[str, threading.Event] = {}
         self.lock = threading.RLock()
+        self._media_tools: MediaTools | None = None
         self.executor = ThreadPoolExecutor(max_workers=max(1, min(4, int(self.settings["maxConcurrentJobs"]))))
+
+    def media_tools(self) -> MediaTools:
+        with self.lock:
+            if self._media_tools is None:
+                self._media_tools = require_media_tools()
+            return self._media_tools
 
     def create(self, url: str, options: dict, request_id=None, *, prior=None) -> dict:
         options = self._validate_options(options)
         normalized = scoped_url(url, options["playlist"])
+        self.media_tools()
         job_id = str(uuid.uuid4())
         job = {"id": job_id, "url": normalized, "outputType": options["outputType"], "status": "queued", "revision": 0, "progress": None}
         with self.lock:
@@ -134,16 +145,15 @@ class JobManager:
                 if event.is_set():
                     raise Cancelled()
                 self._update(job_id, status="loading-metadata")
-            import yt_dlp
             output_type = options["outputType"]
             folder = Path(self.settings["videoFolder"] if output_type == "mp4" else self.settings["audioFolder"]).expanduser()
             folder.mkdir(parents=True, exist_ok=True)
             if options["playlist"]:
                 self._update(job_id, status="loading-metadata")
-                params = {**base_options(), "extract_flat": "in_playlist", "playlistend": 501}
+                params = {"extract_flat": "in_playlist", "playlistend": 501}
                 if options["useBrowserCookies"]:
                     params["cookiesfrombrowser"] = (options["cookieBrowser"],)
-                with yt_dlp.YoutubeDL(params) as ydl:
+                with open_ydl(self.media_tools(), params) as ydl:
                     info = self._download(ydl, job["url"], event, metadata=True)
                 entries = list(info.get("entries") or [])
                 if len(entries) > 500 or (info.get("playlist_count") or 0) > 500:
@@ -248,7 +258,6 @@ class JobManager:
                 shutil.rmtree(stage, ignore_errors=True)
 
     def _transfer(self, job_id, options, folder, event, url, index):
-        import yt_dlp
         output_type = options["outputType"]
         template = (f"{index:02} - " if index else "") + "%(title).170B [%(id)s].%(ext)s"
         final_paths = []
@@ -257,7 +266,7 @@ class JobManager:
             "outtmpl": str(folder).replace("%", "%%") + os.sep + template, "noplaylist": True, "continuedl": True,
             "nopart": False, "progress_hooks": [lambda data: self._progress(job_id, event, data)],
             "postprocessor_hooks": [lambda data: self._postprocess(job_id, event, data)], "windowsfilenames": True,
-            **base_options(), "noprogress": True,
+            "noprogress": True,
             "ignoreerrors": False,
         }
         if options["useBrowserCookies"]:
@@ -281,7 +290,7 @@ class JobManager:
         else:
             ydl_options.update({"format": audio_format_selector(True), "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "best"}]})
         self._update(job_id, status="loading-metadata")
-        with yt_dlp.YoutubeDL(ydl_options) as ydl:
+        with open_ydl(self.media_tools(), ydl_options) as ydl:
             info = self._download(ydl, url, event, folder=folder if output_type == "mp4" else None,
                                   retry=lambda: self._update(job_id, status="retrying"))
 
@@ -293,7 +302,7 @@ class JobManager:
         if path.parent != folder.resolve() or Path(final_paths[0]).is_symlink():
             raise OutputError("Unexpected output destination")
         self._update(job_id, status="finalizing")
-        details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"])
+        details = self._verify_output(path, output_type, options["mp4Mode"], options["bitrate"], tools=self.media_tools())
         if output_type == "mp4" and options["height"]:
             if not details["height"] or details["height"] > options["height"]:
                 raise OutputError("The output exceeds the requested maximum height")
@@ -416,11 +425,12 @@ class JobManager:
         elif os.name == "posix": subprocess.Popen(["xdg-open", folder], shell=False)
 
     @staticmethod
-    def _verify_output(path: Path, output_type: str, mode="compatible", bitrate=None) -> dict:
+    def _verify_output(path: Path, output_type: str, mode="compatible", bitrate=None, *, tools: MediaTools | None = None) -> dict:
         if not path.is_file() or path.stat().st_size == 0:
             raise OutputError("Final output file was not created")
+        tools = tools or require_media_tools()
         result = subprocess.run(
-            ["ffprobe", *PROBE_OPTIONS, str(path)],
+            [tools.ffprobe, *PROBE_OPTIONS, str(path)],
             capture_output=True, text=True, timeout=120, check=False, shell=False,
         )
         if result.returncode != 0:
@@ -458,14 +468,14 @@ class JobManager:
             container, codecs = allowed.get(suffix, (None, set()))
             if container not in containers or audio_codec not in codecs:
                 raise OutputError("Unsupported original audio representation")
-        JobManager._verify_decoded_streams(path, fmt, streams, audio, playable_video)
+        JobManager._verify_decoded_streams(path, fmt, streams, audio, playable_video, tools.ffmpeg)
         return {"audio": audio_codec, "video": video_codec, "container": suffix[1:],
                 "height": playable_video[0].get("height") if playable_video else None,
                 "fps": playable_video[0].get("avg_frame_rate") if playable_video else None,
                 "bitrate": audio[0].get("bit_rate")}
 
     @staticmethod
-    def _verify_decoded_streams(path, fmt, streams, audio, playable_video):
+    def _verify_decoded_streams(path, fmt, streams, audio, playable_video, ffmpeg):
         # Decode both streams in one pass. Separate sinks keep concurrent FFmpeg
         # statistics writers from interleaving partial lines on stdout.
         required = {"audio": audio[0]}
@@ -479,7 +489,7 @@ class JobManager:
             for kind in required:
                 stats += timing_stats(kind, Path(scratch) / kind)
             decoded = subprocess.run(
-                ["ffmpeg", *DECODE_OPTIONS, "-i", str(path), *maps, *stats, *NULL_OUTPUT_OPTIONS],
+                [ffmpeg, *DECODE_OPTIONS, "-i", str(path), *maps, *stats, *NULL_OUTPUT_OPTIONS],
                 capture_output=True, timeout=max(120, duration * 2), check=False,
             )
             if decoded.returncode or decoded.stderr:

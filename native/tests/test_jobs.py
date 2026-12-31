@@ -2,10 +2,14 @@ import json, threading, unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from native.app.media_tools import MediaTools
 from native.app.jobs import Cancelled, InsufficientSpace, JobManager
 
 
 class JobTests(unittest.TestCase):
+    def setUp(self):
+        tools = MediaTools(Path("ffmpeg"), Path("ffprobe"), "7.1", "7.1")
+        self.enterContext(patch("native.app.jobs.require_media_tools", return_value=tools))
     def test_validates_options(self):
         manager = JobManager(lambda _: None, {"videoFolder":".","audioFolder":".","maxConcurrentJobs":1,"keepPartials":True})
         self.assertEqual(manager._validate_options({"outputType":"mp3","bitrate":192})["bitrate"], 192)

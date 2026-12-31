@@ -1,6 +1,8 @@
 """Shared release and capability checks for the media executables."""
+from dataclasses import dataclass
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -18,6 +20,14 @@ PROBE_OPTIONS = (
 VIDEO_TIMING_OPTIONS = ("-fps_mode", "passthrough", "-enc_time_base:v", "demux")
 DECODE_OPTIONS = ("-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-threads", "4")
 NULL_OUTPUT_OPTIONS = ("-abort_on", "empty_output_stream", "-progress", "pipe:1", "-nostats", "-f", "null", "-")
+
+
+@dataclass(frozen=True)
+class MediaTools:
+    ffmpeg: Path
+    ffprobe: Path
+    ffmpeg_version: str
+    ffprobe_version: str
 
 
 class MediaDependencyError(RuntimeError):
@@ -57,8 +67,14 @@ def _executable(tool: str) -> tuple:
     path = shutil.which(tool)
     if not path:
         raise _dependency_error(tool, "executable missing")
+    filename = tool + (".exe" if os.name == "nt" else "")
+    if os.name == "nt" and Path(path).suffix.lower() != ".exe":
+        raise _dependency_error(tool, f"PATH selects a wrapper instead of {filename}")
     try:
-        executable = Path(path).resolve(strict=True)
+        resolved = Path(path).resolve(strict=True)
+        executable = resolved.parent / filename
+        if not executable.is_file() or executable.resolve(strict=True) != resolved:
+            raise _dependency_error(tool, f"expected the standard executable name {filename}")
         info = executable.stat()
     except OSError:
         raise _dependency_error(tool, "could not resolve the executable") from None
@@ -66,9 +82,12 @@ def _executable(tool: str) -> tuple:
 
 
 @lru_cache(maxsize=1)
-def _check(ffmpeg_key: tuple, ffprobe_key: tuple) -> tuple[str, str]:
+def _check(ffmpeg_key: tuple, ffprobe_key: tuple) -> MediaTools:
     ffmpeg, ffprobe = ffmpeg_key[0], ffprobe_key[0]
     versions = _version("ffmpeg", ffmpeg), _version("ffprobe", ffprobe)
+    # yt-dlp discovers FFprobe next to the explicit FFmpeg executable.
+    if ffmpeg.parent != ffprobe.parent:
+        raise _dependency_error("ffmpeg/ffprobe", "PATH selects tools from different directories")
     with tempfile.TemporaryDirectory(prefix="yqd-media-check-") as directory:
         root = Path(directory)
         fixture = root / "probe.nut"
@@ -94,16 +113,16 @@ def _check(ffmpeg_key: tuple, ffprobe_key: tuple) -> tuple[str, str]:
                         *timing_stats("video", stats[1]), *NULL_OUTPUT_OPTIONS], reason)
         if any(not path.is_file() or path.stat().st_size == 0 for path in stats):
             raise _dependency_error("ffmpeg", reason)
-    return versions
+    return MediaTools(ffmpeg, ffprobe, *versions)
 
 
-def require_media_tools() -> tuple[str, str]:
+def require_media_tools() -> MediaTools:
     return _check(_executable("ffmpeg"), _executable("ffprobe"))
 
 
 if __name__ == "__main__":
     try:
-        ffmpeg_version, ffprobe_version = require_media_tools()
+        tools = require_media_tools()
     except MediaDependencyError as exc:
         sys.exit(str(exc))
-    print(f"[OK] ffmpeg {ffmpeg_version} and ffprobe {ffprobe_version}")
+    print(f"[OK] ffmpeg {tools.ffmpeg_version} and ffprobe {tools.ffprobe_version}")
