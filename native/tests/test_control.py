@@ -83,6 +83,9 @@ class ControlTests(unittest.TestCase):
         path.write_bytes(b"fixture")
         return {"outputPath": str(path)}
 
+    # These scheduling probes replace the entire transfer. Keep the unit suite
+    # runnable before installing the separate media integration dependencies.
+    @patch.dict("sys.modules", {"yt_dlp": Mock()})
     def test_slow_start_ack_after_completion(self):
         output = io.BytesIO()
         host = NativeHost(io.BytesIO(), output)
@@ -102,6 +105,7 @@ class ControlTests(unittest.TestCase):
                          [("JOB_UPDATE", "completed"), ("JOB_COMPLETED", "completed"), ("JOB_CREATED", "queued")])
         self.assertGreater(replies[-2]["job"]["revision"], replies[-1]["job"]["revision"])
 
+    @patch.dict("sys.modules", {"yt_dlp": Mock()})
     def test_cancel_at_publication(self):
         for before in (False, True):
             with TemporaryDirectory() as tmp:
