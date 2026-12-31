@@ -12,7 +12,8 @@ class UninstallTests(unittest.TestCase):
     def test_preflight(self):
         for case in ("home", "absolute", "override", "invalid", "wrong_type", "safe"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
-                home = Path(tmp)
+                # Windows TEMP can use a short-name alias. Start from the physical test directory.
+                home = Path(tmp).resolve(strict=True)
                 local = home / "AppData/Local"
                 root = local / "YouTubeQuickDownloader"
                 media = root / "native/nested"
@@ -25,7 +26,7 @@ class UninstallTests(unittest.TestCase):
                     (root / "manifests").touch()
                 config = home / ".youtube-quick-downloader/config.json"
                 config.parent.mkdir()
-                env = dict(os.environ, USERPROFILE=tmp, LOCALAPPDATA=str(local))
+                env = dict(os.environ, USERPROFILE=str(home), LOCALAPPDATA=str(local))
                 env.pop("YQD_CONFIG", None)
                 if case == "override":
                     config = home / "custom.json"
