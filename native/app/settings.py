@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 
 DEFAULTS = {
@@ -38,9 +39,29 @@ def load_settings(path: Path | None = None) -> dict:
     return settings
 
 
-def validate_uninstall(root: Path) -> None:
+def _assert_plain_windows_path(path: Path) -> None:
+    if not path.is_absolute() or len(path.drive) != 2 or not path.drive.endswith(":"):
+        raise ValueError("Uninstall requires an absolute local drive path")
+    for entry in (*reversed(path.parents), path):
+        if entry.name == "..":
+            raise ValueError("Unexpected relative component in uninstall path")
+        try:
+            attributes = entry.lstat().st_file_attributes
+        except FileNotFoundError:
+            break
+        if attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("Uninstall path crosses a filesystem reparse point")
+    if path.resolve() != path:
+        raise ValueError("Uninstall path resolves to a different filesystem location")
+
+
+def validate_uninstall(root: Path, *, remove_config: bool = False) -> None:
     """Check both the launcher override and the normal configuration before removal."""
     default = Path.home() / ".youtube-quick-downloader" / "config.json"
+    if os.name == "nt":
+        _assert_plain_windows_path(root)
+        if remove_config:
+            _assert_plain_windows_path(default)
     for path in {config_path(), default}:
         if not path.is_absolute():
             raise ValueError("Cannot safely resolve a relative configuration override")
@@ -58,4 +79,4 @@ def validate_uninstall(root: Path) -> None:
 
 if __name__ == "__main__":
     import sys
-    validate_uninstall(Path(sys.argv[1]))
+    validate_uninstall(Path(sys.argv[1]), remove_config=sys.argv[2] == "remove-config")

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import threading
 import uuid
+from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -418,7 +419,7 @@ class JobManager:
         if not path.is_file() or path.stat().st_size == 0:
             raise OutputError("Final output file was not created")
         result = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration:format_tags=major_brand:stream=codec_type,codec_name,height,avg_frame_rate,bit_rate:stream_disposition=attached_pic", "-of", "json", str(path)],
+            ["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration:format_tags=major_brand:stream=codec_type,codec_name,height,avg_frame_rate,bit_rate,duration,sample_rate,nb_frames:stream_disposition=attached_pic", "-of", "json", str(path)],
             capture_output=True, text=True, timeout=120, check=False, shell=False,
         )
         if result.returncode != 0:
@@ -456,25 +457,71 @@ class JobManager:
             container, codecs = allowed.get(suffix, (None, set()))
             if container not in containers or audio_codec not in codecs:
                 raise OutputError("Unsupported original audio representation")
-        # Decode once to a null sink. Stream declarations alone survive loss of the payload.
-        maps = ["-map", "0:a:0"]
-        if playable_video:
-            maps += ["-map", "0:V:0"]
-        duration = float(fmt.get("duration") or 0)
-        decoded = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
-             "-threads", "4", "-i", str(path), *maps, "-abort_on", "empty_output_stream",
-             "-progress", "pipe:1", "-nostats", "-f", "null", "-"],
-            capture_output=True, timeout=max(120, duration * 2), check=False,
-        )
-        if decoded.returncode or decoded.stderr:
-            raise OutputError("Media is incomplete or unreadable")
-        if duration:
-            times = [int(line[12:]) for line in decoded.stdout.splitlines()
-                     if line.startswith(b"out_time_us=") and line[12:].isdigit()]
-            if not times or max(times) / 1_000_000 + 0.1 < duration:
-                raise OutputError("Media is shorter than its declared duration")
+        JobManager._verify_decoded_streams(path, fmt, streams, audio, playable_video)
         return {"audio": audio_codec, "video": video_codec, "container": suffix[1:],
                 "height": playable_video[0].get("height") if playable_video else None,
                 "fps": playable_video[0].get("avg_frame_rate") if playable_video else None,
                 "bitrate": audio[0].get("bit_rate")}
+
+    @staticmethod
+    def _verify_decoded_streams(path, fmt, streams, audio, playable_video):
+        # Decode both streams in one pass. Separate sinks keep concurrent FFmpeg
+        # statistics writers from interleaving partial lines on stdout.
+        required = {"audio": audio[0]}
+        maps = ["-map", "0:a:0"]
+        if playable_video:
+            required["video"] = playable_video[0]
+            maps += ["-map", "0:V:0", "-fps_mode", "passthrough", "-enc_time_base:v", "demux"]
+        duration = float(fmt.get("duration") or 0)
+        with tempfile.TemporaryDirectory(prefix="yqd-verify-") as scratch:
+            stats = []
+            for kind in required:
+                fields = "{t} {samp}" if kind == "audio" else "{t}"
+                stats += [f"-stats_enc_pre:{kind[0]}", str(Path(scratch) / kind),
+                          f"-stats_enc_pre_fmt:{kind[0]}", fields]
+            decoded = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
+                 "-threads", "4", "-i", str(path), *maps, *stats, "-abort_on", "empty_output_stream",
+                 "-progress", "pipe:1", "-nostats", "-f", "null", "-"],
+                capture_output=True, timeout=max(120, duration * 2), check=False,
+            )
+            if decoded.returncode or decoded.stderr:
+                raise OutputError("Media is incomplete or unreadable")
+            for kind, stream in required.items():
+                declared = float(stream.get("duration") or 0)
+                if declared:
+                    with (Path(scratch) / kind).open(encoding="ascii") as samples:
+                        JobManager._check_stream_duration(kind, stream, declared, samples)
+
+        # Some formats have only a container duration. Use it when the required
+        # streams account for the whole timed presentation.
+        timed = [stream for stream in streams if not stream.get("disposition", {}).get("attached_pic")]
+        if duration and len(timed) == len(required) and any(not s.get("duration") for s in required.values()):
+            times = [int(line[12:]) for line in decoded.stdout.splitlines()
+                     if line.startswith(b"out_time_us=") and line[12:].isdigit()]
+            if not times or max(times) / 1_000_000 + 0.1 < duration:
+                raise OutputError("Media is shorter than its declared duration")
+
+    @staticmethod
+    def _check_stream_duration(kind, stream, declared, samples):
+        first, end, frame_count = float("inf"), float("-inf"), 0
+        sample_rate = int(stream.get("sample_rate") or 0)
+        for line in samples:
+            frame_count += 1
+            timestamp, *counts = line.split()
+            if timestamp == "N/A":
+                continue
+            start = float(timestamp)
+            first = min(first, start)
+            end = max(end, start + (int(counts[0]) / sample_rate if counts and sample_rate else 0))
+        coverage = end - first
+        if kind == "video":
+            # Variable-rate video can hold its final frame for an arbitrary time.
+            # When available, the declared frame count verifies that frame too.
+            if frame_count == int(stream.get("nb_frames") or -1):
+                return
+            rate = stream.get("avg_frame_rate")
+            if rate and rate != "0/0":
+                coverage += 1 / float(Fraction(rate))
+        if coverage + 0.1 < declared:
+            raise OutputError("Media is shorter than its declared stream duration")

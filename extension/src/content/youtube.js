@@ -103,13 +103,13 @@
       toolbar = document.createElement("div"); toolbar.id = "yqd-selection-toolbar";
       toolbar.innerHTML = '<span></span><button type="button" data-action="download">Download selected</button><button type="button" data-action="close">Done</button>';
       /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="close"]')).onclick = stopSelecting;
-      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).onclick = async event => {
-        const button = /** @type {HTMLButtonElement} */(event.currentTarget);
+      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).onclick = async () => {
         if (submitting || !selected.size) return;
         if (selected.size > 50) { updateToolbar("Select at most 50 per batch. All selections retained."); return; }
         if (enabled("warnLarge") && !confirm("Queue " + selected.size + " current videos? Sizes unknown. Live streams may run indefinitely.")) return;
         submitting = true;
-        updateToolbar("Queueing…"); button.disabled = true;
+        updateToolbar("Queueing…");
+        let message;
         try {
           const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...selected] });
           if (response.requestError) throw new Error(response.requestError);
@@ -120,11 +120,11 @@
           });
           const failures = response.results.filter(item => !item.queued)
             .map(item => item.url + " — " + (item.error || "Could not queue"));
-          updateToolbar([accepted.length + " queued, " + selected.size + " still selected", ...failures].join(" · "));
-        } catch (error) { updateToolbar(error.message || "Could not queue downloads"); }
+          message = [accepted.length + " queued, " + selected.size + " still selected", ...failures].join(" · ");
+        } catch (error) { message = error.message || "Could not queue downloads"; }
         finally {
           submitting = false;
-          button.disabled = selected.size === 0;
+          updateToolbar(message);
         }
       };
       document.body.append(toolbar);

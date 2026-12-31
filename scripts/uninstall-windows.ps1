@@ -9,8 +9,9 @@ $Keys = @(
 )
 $Config = Join-Path $env:USERPROFILE ".youtube-quick-downloader\config.json"
 $Validator = Join-Path $PSScriptRoot "..\native\app\settings.py"
-& py -3.11 -I -B $Validator $InstallRoot
-if ($LASTEXITCODE -ne 0) { throw "Cannot safely verify download folders. No changes made." }
+$ConfigAction = if ($KeepConfiguration) { "keep-config" } else { "remove-config" }
+& py -3.11 -I -B $Validator $InstallRoot $ConfigAction
+if ($LASTEXITCODE -ne 0) { throw "Cannot safely verify uninstall paths. No changes made." }
 
 function Assert-PlainPath($Path, $Directory) {
   $Item = Get-Item -LiteralPath $Path -Force
@@ -31,9 +32,6 @@ if (Test-Path -LiteralPath $Config) {
 }
 if (Test-Path -LiteralPath $InstallRoot) {
   Assert-PlainPath $InstallRoot $true
-  if ((Resolve-Path -LiteralPath $InstallRoot).Path -ne [IO.Path]::GetFullPath($InstallRoot)) {
-    throw "Unexpected installation directory"
-  }
   $Launcher = Join-Path $InstallRoot "youtube-quick-downloader-host.cmd"
   Assert-PlainPath $Launcher $false
   foreach ($Part in @("native","venv","manifests")) {
@@ -46,14 +44,16 @@ if (Test-Path -LiteralPath $InstallRoot) {
   }
   $Targets += $Launcher
 }
+$RegisteredKeys = @()
 foreach ($Key in $Keys) {
   if (Test-Path -LiteralPath $Key) {
     $ExpectedManifest = if ($Key -like "*\Mozilla\*") { "firefox.json" } else { "chromium.json" }
     if ((Get-Item -LiteralPath $Key).GetValue("") -eq (Join-Path $InstallRoot "manifests\$ExpectedManifest")) {
-      Remove-Item -LiteralPath $Key -Force
+      $RegisteredKeys += $Key
     }
   }
 }
+foreach ($Key in $RegisteredKeys) { Remove-Item -LiteralPath $Key -Force }
 foreach ($Target in $Targets) { Remove-Item -LiteralPath $Target -Recurse -Force }
 if ($Targets.Count -and -not (Get-ChildItem -LiteralPath $InstallRoot -Force)) {
   Remove-Item -LiteralPath $InstallRoot -Force

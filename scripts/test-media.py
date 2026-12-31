@@ -119,6 +119,21 @@ with tempfile.TemporaryDirectory() as t:
             result = transfer(mode+str(prefer), mp4Mode=mode, prefer60fps=prefer)
             assert result["status"] == "completed"
             assert (result["media"]["height"], result["media"]["fps"]) == ((240,"60/1") if prefer else (360,"30/1"))
+    def remux(name, *args):
+        path = p / (name + ".mp4")
+        subprocess.run(["ffmpeg", "-v", "error", *args, "-c", "copy", path], check=True)
+
+    source = p / "30.mp4"
+    alternate = p / "alternate.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=700",
+                    "-t", "12", "-c:a", "aac", alternate], check=True)
+    remux("alternate-track", "-i", source, "-i", alternate, "-map", "0", "-map", "1:a")
+    for offset in ("1.5", "12"):
+        remux("offset-"+offset, "-itsoffset", offset, "-i", source, "-map", "0")
+    remux("staggered", "-i", source, "-itsoffset", "2.5", "-i", source, "-map", "0:v", "-map", "1:a")
+    for case in ("alternate-track", "offset-1.5", "offset-12", "staggered"):
+        formats = [combined(case)]
+        assert transfer(case)["status"] == "completed"
     server.shutdown()
     for src,kind in [('a.webm','mp3'),('c.webm','mp4')]:
         path=p/('wrong.'+kind)

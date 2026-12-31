@@ -43,3 +43,28 @@ class OutputTests(unittest.TestCase):
         self.path.unlink()
         with self.assertRaises(RuntimeError):
             JobManager._verify_output(self.path,"mp4")
+
+    def test_longer_required_stream_cannot_hide_a_short_decode(self):
+        for short in ("audio", "video"):
+            with self.subTest(short=short):
+                streams = [
+                    {"codec_type":"audio", "codec_name":"aac", "duration":"2", "sample_rate":"48000"},
+                    {"codec_type":"video", "codec_name":"h264", "duration":"2",
+                     "avg_frame_rate":"25/1", "nb_frames":"50"},
+                ]
+                probe = Mock(returncode=0, stdout=json.dumps({
+                    "streams":streams, "format":{"format_name":"mp4", "duration":"2"},
+                }))
+                audio_end = "0.5" if short == "audio" else "1.98"
+                video_end = "0.5" if short == "video" else "1.96"
+                def run(command, **_):
+                    if command[0] == "ffprobe":
+                        return probe
+                    for kind, contents in [("a", f"0 960\n{audio_end} 960\n"),
+                                           ("v", f"0\n{video_end}\n")]:
+                        Path(command[command.index(f"-stats_enc_pre:{kind}") + 1]).write_text(contents)
+                    return Mock(returncode=0, stderr=b"", stdout=b"out_time_us=2000000\n")
+
+                with patch("subprocess.run", side_effect=run):
+                    with self.assertRaisesRegex(RuntimeError, "declared stream duration"):
+                        JobManager._verify_output(self.path, "mp4")
