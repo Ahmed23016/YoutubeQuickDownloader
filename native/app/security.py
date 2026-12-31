@@ -17,9 +17,12 @@ class ValidationError(ValueError):
 def normalize_youtube_url(value: str) -> str:
     if not isinstance(value, str) or len(value) > 4096:
         raise ValidationError("Invalid URL")
-    parsed = urlparse(value.strip())
+    try:
+        parsed = urlparse(value.strip())
+    except ValueError:
+        raise ValidationError("Malformed URL") from None
     host = (parsed.hostname or "").lower().rstrip(".")
-    if parsed.scheme != "https" or host not in ALLOWED_HOSTS or parsed.username or parsed.password:
+    if parsed.scheme != "https" or host not in ALLOWED_HOSTS or parsed.netloc.lower() != host:
         raise ValidationError("Only HTTPS YouTube URLs are supported")
     query = parse_qs(parsed.query, keep_blank_values=False)
     if host == "youtu.be":
@@ -33,6 +36,12 @@ def normalize_youtube_url(value: str) -> str:
     if not (parsed.path in allowed_paths[:2] or parsed.path.startswith(allowed_paths[2:])):
         raise ValidationError("Unsupported YouTube page")
     allowed_query = {key: vals for key, vals in query.items() if key in {"v", "list", "index", "t", "start"}}
+    for key in ("v", "list"):
+        values = allowed_query.get(key)
+        if values and (len(values) != 1 or not re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", values[0])):
+            raise ValidationError("Invalid video or playlist ID")
+    if parsed.path.startswith(("/live/", "/shorts/")) and not re.fullmatch(r"/(live|shorts)/[a-zA-Z0-9_-]{1,160}/?", parsed.path):
+        raise ValidationError("Invalid video path")
     if parsed.path == "/watch" and not (allowed_query.get("v") or allowed_query.get("list")):
         raise ValidationError("Missing video or playlist ID")
     if parsed.path == "/playlist" and not allowed_query.get("list"):
@@ -60,9 +69,28 @@ def validate_request(message: object) -> dict:
     if not isinstance(message, dict):
         raise ValidationError("Request must be an object")
     msg_type = message.get("type")
-    if msg_type not in {"PING", "GET_METADATA", "START_DOWNLOAD", "CANCEL_JOB", "GET_JOBS", "RETRY_JOB", "REMOVE_COMPLETED", "OPEN_OUTPUT_FOLDER"}:
+    if not isinstance(msg_type,str) or msg_type not in {"PING", "GET_METADATA", "START_DOWNLOAD", "CANCEL_JOB", "GET_JOBS", "RETRY_JOB", "REMOVE_COMPLETED", "OPEN_OUTPUT_FOLDER"}:
         raise ValidationError("Unknown request type")
     request_id = message.get("requestId")
-    if msg_type != "PING" and (not isinstance(request_id, str) or len(request_id) > 128):
+    if not (msg_type == "PING" and request_id is None) and (
+            not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", request_id)):
         raise ValidationError("Invalid requestId")
-    return message
+    if msg_type == "GET_METADATA":
+        if type(message.get("useBrowserCookies", False)) is not bool:
+            raise ValidationError("Invalid browser session preference")
+        if message.get("useBrowserCookies") and message.get("cookieBrowser") not in tuple(SUPPORTED_BROWSERS):
+            raise ValidationError("Invalid browser selection")
+    fields = {"type", "requestId", "url", "jobId", "options", "useBrowserCookies", "cookieBrowser"}
+    return {key: value for key, value in message.items() if key in fields}
+
+
+def scoped_url(url: str, playlist: bool) -> str:
+    parsed = urlparse(normalize_youtube_url(url))
+    query = parse_qs(parsed.query)
+    if playlist:
+        if not query.get("list"):
+            raise ValidationError("Choose a playlist URL for the entire playlist")
+        return "https://www.youtube.com/playlist?" + urlencode({"list": query["list"][0]})
+    if parsed.path == "/playlist" or (parsed.path == "/watch" and not query.get("v")):
+        raise ValidationError("No current video. Choose Entire playlist explicitly")
+    return urlunparse(parsed._replace(query=urlencode({"v":query["v"][0]}) if parsed.path == "/watch" else ""))

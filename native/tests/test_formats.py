@@ -21,3 +21,12 @@ class FormatTests(unittest.TestCase):
         self.assertIn("vcodec^=avc1", video_format_selector("compatible", 1080)); self.assertIn("bestaudio", video_format_selector("best", 2160)); self.assertIn("fps>=50", video_format_selector("best", 1080, True))
 
     def test_no_video(self): self.assertEqual(available_qualities({"formats": [{"vcodec": "none", "acodec": "opus"}]}), [])
+
+    def test_60fps_preference_relaxes_before_combined_stream(self):
+        for mode in ("best", "compatible"):
+            choices = video_format_selector(mode, None, True).split("/")
+            self.assertIn("fps>=50", choices[0]); self.assertNotIn("fps>=50", choices[-2]); self.assertIn("+bestaudio", choices[-2])
+
+    def test_size_budget_comes_first_and_is_relaxed(self):
+        choices = video_format_selector("best", None, max_video_bytes=1000).split("/")
+        self.assertIn("filesize<?1000", choices[0]); self.assertEqual(choices[1:], ["bestvideo+bestaudio", "best"])
