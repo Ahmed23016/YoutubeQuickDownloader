@@ -15,6 +15,7 @@ OPTIONS = {"outputType":"mp4"}
 
 class ControlTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("native.app.main.require_media_tools", return_value=("7.1", "7.1")))
         self.manager = JobManager(lambda e:None, {"maxConcurrentJobs":1})
         self.event = threading.Event()
 

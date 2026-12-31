@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
+from .media_tools import DECODE_OPTIONS, NULL_OUTPUT_OPTIONS, PROBE_OPTIONS, VIDEO_TIMING_OPTIONS, timing_stats
 from .formats import audio_format_selector, video_format_selector
 from .security import SUPPORTED_BROWSERS, ValidationError, scoped_url
 from .settings import load_settings
@@ -419,7 +420,7 @@ class JobManager:
         if not path.is_file() or path.stat().st_size == 0:
             raise OutputError("Final output file was not created")
         result = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration:format_tags=major_brand:stream=codec_type,codec_name,height,avg_frame_rate,bit_rate,duration,sample_rate,nb_frames:stream_disposition=attached_pic", "-of", "json", str(path)],
+            ["ffprobe", *PROBE_OPTIONS, str(path)],
             capture_output=True, text=True, timeout=120, check=False, shell=False,
         )
         if result.returncode != 0:
@@ -471,18 +472,14 @@ class JobManager:
         maps = ["-map", "0:a:0"]
         if playable_video:
             required["video"] = playable_video[0]
-            maps += ["-map", "0:V:0", "-fps_mode", "passthrough", "-enc_time_base:v", "demux"]
+            maps += ["-map", "0:V:0", *VIDEO_TIMING_OPTIONS]
         duration = float(fmt.get("duration") or 0)
         with tempfile.TemporaryDirectory(prefix="yqd-verify-") as scratch:
             stats = []
             for kind in required:
-                fields = "{t} {samp}" if kind == "audio" else "{t}"
-                stats += [f"-stats_enc_pre:{kind[0]}", str(Path(scratch) / kind),
-                          f"-stats_enc_pre_fmt:{kind[0]}", fields]
+                stats += timing_stats(kind, Path(scratch) / kind)
             decoded = subprocess.run(
-                ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
-                 "-threads", "4", "-i", str(path), *maps, *stats, "-abort_on", "empty_output_stream",
-                 "-progress", "pipe:1", "-nostats", "-f", "null", "-"],
+                ["ffmpeg", *DECODE_OPTIONS, "-i", str(path), *maps, *stats, *NULL_OUTPUT_OPTIONS],
                 capture_output=True, timeout=max(120, duration * 2), check=False,
             )
             if decoded.returncode or decoded.stderr:

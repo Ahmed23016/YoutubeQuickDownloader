@@ -2,13 +2,12 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import re
-import shutil
-import subprocess
 import sys
 import threading
 
 from . import __version__
 from .jobs import JobManager
+from .media_tools import MediaDependencyError, require_media_tools
 from .metadata import extract_metadata
 from .protocol import ProtocolError, iter_messages, write_message
 from .security import ValidationError, validate_request
@@ -45,6 +44,8 @@ class NativeHost:
         try:
             message = validate_request(raw)
             kind = message["type"]
+            if kind in {"GET_METADATA", "START_DOWNLOAD", "RETRY_JOB"}:
+                require_media_tools()
             if kind == "PING":
                 self.send({"type": "PONG", "requestId": message.get("requestId"), "versions": versions()})
             elif kind == "GET_METADATA":
@@ -66,6 +67,8 @@ class NativeHost:
                 self.jobs.remove_completed(); self.send({"type": "OK", "requestId": request_id})
             elif kind == "OPEN_OUTPUT_FOLDER":
                 self.jobs.open_folder(str(message.get("jobId", ""))); self.send({"type": "OK", "requestId": request_id})
+        except MediaDependencyError as exc:
+            self.send({"type": "ERROR", "requestId": request_id, "code": "MEDIA_DEPENDENCY", "message": str(exc)})
         except (ValidationError, ValueError) as exc:
             self.send({"type": "ERROR", "requestId": request_id, "code": "INVALID_REQUEST", "message": str(exc)})
         except Exception as exc:
@@ -83,21 +86,13 @@ class NativeHost:
             self.metadata_pool.shutdown(wait=True, cancel_futures=True)
 
 
-def command_version(command: str) -> str:
-    path = shutil.which(command)
-    if not path: return "not found"
-    try:
-        line = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=5, check=False).stdout.splitlines()[0]
-        return line.split()[2] if len(line.split()) > 2 else line[:80]
-    except Exception: return "unknown"
-
-
 def versions() -> dict:
+    ffmpeg, ffprobe = require_media_tools()
     try:
         import yt_dlp
         ytdlp = yt_dlp.version.__version__
     except Exception: ytdlp = "not found"
-    return {"companion": __version__, "ytDlp": ytdlp, "ffmpeg": command_version("ffmpeg"), "ffprobe": command_version("ffprobe")}
+    return {"companion": __version__, "ytDlp": ytdlp, "ffmpeg": ffmpeg, "ffprobe": ffprobe}
 
 
 def friendly_error(exc: Exception) -> str:

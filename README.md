@@ -4,7 +4,7 @@ Windows development build 0.1.0. A Firefox MV2 or Chromium MV3 extension talks t
 
 ## Setup
 
-Install Python 3.11 with the py launcher, Node.js 22+, FFmpeg and ffprobe. Run npm ci and npm run build. Follow [Windows installation](docs/installation.md) for browser-specific registration, verification, upgrades and removal. Local extension loading is intended for development. A green launcher check does not establish browser connectivity.
+Install Python 3.11 with the py launcher, Node.js 22+, FFmpeg and ffprobe 7.1 or newer on PATH. Run npm ci and npm run build. Follow [Windows installation](docs/installation.md) for browser-specific registration, verification, upgrades and removal. Local extension loading is intended for development. A green launcher check does not establish browser connectivity.
 
 ## Use
 

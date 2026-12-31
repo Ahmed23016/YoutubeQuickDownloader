@@ -18,10 +18,11 @@ $Python = Get-Command py -ErrorAction SilentlyContinue
 if (-not $Python) { throw "Python launcher not found. Install Python 3.11 from python.org." }
 $VersionText = & py -3.11 --version 2>&1
 if ($LASTEXITCODE -ne 0) { throw "Python 3.11 is required." }
-foreach ($Tool in @("ffmpeg", "ffprobe")) { if (-not (Get-Command $Tool -ErrorAction SilentlyContinue)) { throw "$Tool not found on PATH. Install FFmpeg before continuing." } }
 if (-not (Get-Command node -ErrorAction SilentlyContinue) -or [int](& node -p "process.versions.node.split('.')[0]") -lt 22) { throw "Install Node.js 22+ for YouTube extraction" }
 Push-Location $ProjectRoot
 try {
+  & py -3.11 -B -m native.app.media_tools
+  if ($LASTEXITCODE) { throw "Media dependency check failed. Existing files preserved." }
   & py -3.11 -B -c "from native.app.settings import load_settings; load_settings()"
   if ($LASTEXITCODE) { throw "Invalid companion configuration. Existing files preserved." }
 } finally { Pop-Location }

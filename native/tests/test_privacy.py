@@ -31,7 +31,8 @@ class PrivacyTests(unittest.TestCase):
     def test_no_exception_echo(self):
         output, errors = io.BytesIO(), io.StringIO()
         host = NativeHost(io.BytesIO(),output)
-        with patch("native.app.main.extract_metadata", side_effect=Exception("test-marker")), redirect_stderr(errors):
+        with patch("native.app.main.require_media_tools"), \
+                patch("native.app.main.extract_metadata", side_effect=Exception("test-marker")), redirect_stderr(errors):
             host.handle(dict(type="GET_METADATA", requestId="m",url="https://youtu.be/fixture"))
             host.metadata_pool.shutdown()
         self.assertNotIn("test-marker",errors.getvalue()+output.getvalue().decode(errors="ignore"))

@@ -30,7 +30,7 @@ jobs:
       - run: npm run build:chromium
   media:
     # Loopback fixture only. No browser or desktop platform support implied.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -42,5 +42,5 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python -m pip install -r native/requirements.txt
       - run: python -m pip check
-      - run: ffmpeg -version && ffprobe -version
+      - run: python -B -m native.app.media_tools
       - run: python -B scripts/test-media.py
