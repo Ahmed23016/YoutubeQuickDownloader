@@ -14,7 +14,9 @@ test("popup discards late playlist metadata, resets scope and sends the selected
     if (!elements.has(id)) elements.set(id,element());
     return elements.get(id);
   }
-  globalThis.document={getElementById:field,createElement:element,querySelectorAll:()=>[]};
+  const documentClasses = new Set();
+  globalThis.document={getElementById:field,createElement:element,querySelectorAll:()=>[],
+    documentElement:{classList:documentClasses}};
   globalThis.location={search:""};
   const playlist = "https://www.youtube.com/playlist?list=PLabc";
   const single = "https://www.youtube.com/watch?v=fixture";
@@ -24,7 +26,7 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   const settings={defaultQuality:"720",mp4Mode:"compatible",prefer60fps:true,playlistDefault:"all"};
   globalThis.browser={
     storage:{local:{get:async()=>({settings})}},
-    tabs:{query:async()=>[{url:playlist}]},
+    tabs:{getCurrent:async()=>({id:1}),query:async()=>[{url:playlist}]},
     runtime:{sendMessage:async ({requestType,payload})=>{
       if (requestType==="PING") return {versions:{ytDlp:"fixture"}};
       if (requestType==="GET_METADATA") {
@@ -38,6 +40,7 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   const settle = ()=>new Promise(resolve=>setTimeout(resolve,0));
   await import("../src/popup/index.js");
   await settle();
+  assert.equal(documentClasses.has("extension-tab"),true);
   assert.equal(field("playlist").value,"true");
   assert.equal(field("playlist").disabled,true);
   globalThis.confirm=()=>false;

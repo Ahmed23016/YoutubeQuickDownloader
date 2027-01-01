@@ -143,6 +143,10 @@ async function loadMedia(input, source, manual = false) {
 }
 
 async function load() {
+  // A toolbar panel sizes to its document. A standalone extension tab sizes to its viewport.
+  api.tabs.getCurrent?.().then(tab => {
+    if (tab) document.documentElement.classList.add("extension-tab");
+  }).catch(() => {});
   settings = await getSettings();
   $("mp4Mode").value = settings.mp4Mode;
   $("bitrate").value = String(settings.mp3Bitrate);
