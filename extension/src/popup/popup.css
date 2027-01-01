@@ -1,4 +1,42 @@
-:root{color-scheme:light dark;--bg:#fff;--panel:#f4f4f5;--text:#18181b;--muted:#71717a;--red:#e11d48;--border:#e4e4e7} @media(prefers-color-scheme:dark){:root{--bg:#18181b;--panel:#27272a;--text:#fafafa;--muted:#a1a1aa;--border:#3f3f46}}
-*{box-sizing:border-box}body{background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif;margin:0;width:360px}header{align-items:center;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;padding:14px 16px}.brand{align-items:center;display:flex;gap:10px}.brand img{height:34px;width:34px}h1{font-size:15px;margin:0}.brand p{color:var(--muted);font-size:12px;margin:1px 0}.icon{background:none;border:0;color:var(--muted);cursor:pointer;font-size:19px}main{padding:14px 16px}.status{align-items:center;background:var(--panel);border-radius:8px;color:var(--muted);display:flex;font-size:12px;gap:7px;margin-bottom:12px;padding:8px 10px}.dot{background:#f59e0b;border-radius:50%;height:8px;width:8px}.status.ok .dot{background:#22c55e}.status.error .dot{background:#ef4444}#thumbnail,.thumbnail{aspect-ratio:16/9;border-radius:10px;display:block;object-fit:cover;width:100%}h2{font-size:16px;line-height:1.3;margin:11px 0 3px;max-height:42px;overflow:hidden}#byline,.hint,.message{color:var(--muted);font-size:12px;margin:0 0 10px}.facts{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px}.facts span{background:var(--panel);border-radius:12px;color:var(--muted);font-size:11px;padding:3px 8px}.tabs{background:var(--panel);border-radius:8px;display:grid;grid-template-columns:repeat(3,1fr);padding:3px}.tabs button{background:none;border:0;border-radius:6px;color:var(--muted);cursor:pointer;padding:7px}.tabs button.active{background:var(--bg);color:var(--text);font-weight:650}label{display:block;font-size:12px;font-weight:600;margin-top:11px}select{background:var(--bg);border:1px solid var(--border);border-radius:7px;color:var(--text);display:block;margin-top:4px;padding:8px;width:100%}.check{align-items:center;display:flex;font-weight:400;gap:7px}.check input{margin:0}.primary,.secondary{border-radius:8px;cursor:pointer;font-weight:650;margin-top:12px;padding:10px;width:100%}.primary{background:var(--red);border:1px solid var(--red);color:white}.primary:disabled{opacity:.5}.secondary{background:transparent;border:1px solid var(--border);color:var(--text)}.empty{color:var(--muted);padding:20px;text-align:center}.warning{background:#f59e0b20;border:1px solid #f59e0b80;border-radius:8px;font-size:12px;margin-top:10px;padding:8px}.skeleton{animation:pulse 1.2s infinite;background:var(--panel)}.line{border-radius:5px;height:14px;margin-top:10px}.line.short{width:60%}@keyframes pulse{50%{opacity:.45}}[hidden]{display:none!important}
+body { width: 380px; margin-inline: auto; }
+.extension-tab body { width: min(380px, 100vw); }
+.popup-header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 12px 8px; }
+h1 { font-size: 14px; }
+nav { display: flex; gap: 5px; margin-top: 6px; }
+nav button, #change { background: transparent; padding: 3px 7px; min-height: 28px; font-size: 12px; }
+main { display: grid; gap: 9px; max-height: 580px; overflow: auto; padding: 10px 12px 13px; }
+.source-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.status { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.status.ok { color: var(--success); }
+.status.error, #sourceError, .warning { color: var(--warning); }
+.empty { padding: 14px; }
+.empty h2, .media-identity h2 { font-size: 15px; line-height: 1.3; }
+.empty p, .recovery:not(:empty) button { margin-top: 5px; }
+.recovery { display: flex; flex-wrap: wrap; gap: 5px; }
+#media { display: grid; gap: 9px; min-width: 0; }
+.media-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 9px; padding: 8px; }
+.media-identity img { object-fit: cover; background: var(--subtle); border-radius: 5px; }
+.media-identity h2, .media-identity p, .message { overflow-wrap: anywhere; }
+.media-identity p { margin-top: 3px; }
+#facts:empty, #sourceError:empty { display: none; }
+.message:empty { margin-block-end: -9px; }
+.message:not(:empty) { padding: 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.formats { min-width: 0; border: 0; margin: 0; padding: 0; }
+legend, label, summary { font-weight: 650; }
+.format-choices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.format-choices label { display: flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--field-border); border-radius: 7px; padding: 4px 6px; font-size: 12px; cursor: pointer; }
+.format-choices label:has(:checked) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.format-choices input, .check input { margin: 0; }
+.download-options summary { padding: 7px 9px; }
+#optionSummary { display: block; padding-left: 1em; font-weight: 400; font-size: 12px; }
+.option-fields { padding: 0 9px 9px; }
+.option-fields select, #playlist { display: block; width: 100%; margin-top: 3px; }
+.option-fields label, .option-fields .hint { display: block; margin-top: 6px; }
+.option-fields .check, .check { display: flex; align-items: center; gap: 7px; }
+.url-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin: 4px 0; }
+#download { width: 100%; min-height: 40px; }
+#destination { text-align: center; }
 
-body{width:380px}main{max-height:580px;overflow:auto}input[type="url"]{background:var(--bg);border:1px solid var(--border);border-radius:7px;color:var(--text);display:block;margin-top:4px;padding:8px;width:100%}.url-row{display:grid;gap:6px;grid-template-columns:1fr auto}.url-row button{align-self:end;background:var(--red);border:0;border-radius:7px;color:#fff;cursor:pointer;height:35px;padding:0 12px}.compact{margin-top:6px;padding:7px}details{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}summary{cursor:pointer;font-weight:650}.methods-hint{margin-top:6px!important}.check+.check{margin-top:7px}
+@media (forced-colors: active) {
+  .format-choices label:has(:checked) { border-color: Highlight; outline: 1px solid Highlight; }
+}

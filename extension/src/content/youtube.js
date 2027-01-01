@@ -6,7 +6,10 @@
   let hoveredUrl = null;
   let selecting = false;
   let submitting = false;
-  const selected = new Set();
+  const selected = new Map();
+  const decorated = new Map();
+  let selectionVersion = 0;
+  let selectionMessage = "";
   const enabled = key => settings[key] !== false;
 
   function supportedPage() {
@@ -37,7 +40,8 @@
     const target = document.querySelector("#top-level-buttons-computed") || document.querySelector("#actions") || document.querySelector("ytd-menu-renderer");
     if (!target) return;
     const button = document.createElement("button");
-    button.id = "yqd-download-button"; button.type = "button"; button.title = "Open YouTube Quick Downloader";
+    button.id = "yqd-download-button"; button.type = "button"; button.title = "Open YouTube Quick Downloader. Quick download uses saved defaults when enabled.";
+    button.setAttribute("aria-label", "Download from this YouTube page");
     button.innerHTML = '<span aria-hidden="true">⇩</span><span>Download</span>';
     button.addEventListener("click", event => {
       event.preventDefault(); event.stopPropagation();
@@ -46,44 +50,77 @@
     target.prepend(button);
   }
 
+  function removeDecoration(anchor, entry) {
+    entry.download?.remove();
+    entry.pick?.remove();
+    decorated.delete(anchor);
+    if (![...decorated.values()].some(other => other.holder === entry.holder)) entry.holder.classList.remove("yqd-thumbnail-holder");
+  }
+
+  function syncPicks() {
+    for (const [anchor, {pick}] of decorated) {
+      if (!pick) continue;
+      const chosen = selected.has(videoUrl(anchor.href));
+      pick.hidden = !selecting;
+      pick.setAttribute("aria-pressed", String(chosen));
+      if (chosen) pick.classList.add("selected");
+      else pick.classList.remove("selected");
+    }
+  }
+
   function decorateThumbnails() {
+    for (const [anchor, entry] of decorated) {
+      if (anchor.isConnected === false || anchor.parentElement !== entry.holder || !videoUrl(anchor.href)) removeDecoration(anchor, entry);
+    }
     if (!enabled("extensionEnabled") || (!enabled("thumbnailButtons") && !enabled("selectionMode"))) return;
     document.querySelectorAll(LINK_SELECTOR).forEach(node => {
       const anchor = /** @type {HTMLAnchorElement} */(node);
-      if (anchor.dataset.yqdDecorated) return;
-      const url = videoUrl(anchor.href);
-      if (!url) return;
-      anchor.dataset.yqdDecorated = "true";
       const holder = anchor.parentElement;
-      if (!holder) return;
+      if (!holder || !videoUrl(anchor.href)) return;
+      let entry = decorated.get(anchor);
+      if (!entry) {
+        entry = {holder, download: null, pick: null};
+        decorated.set(anchor, entry);
+      }
       holder.classList.add("yqd-thumbnail-holder");
-      if (enabled("thumbnailButtons")) {
+      if (enabled("thumbnailButtons") && !entry.download) {
         const button = document.createElement("button");
-        button.className = "yqd-thumbnail-download"; button.type = "button";
-        button.title = "Download without opening this video"; button.setAttribute("aria-label", "Download video"); button.textContent = "⇩";
+        button.className = "yqd-thumbnail-download";
+        button.type = "button";
+        button.title = "Download video. Quick download uses saved defaults when enabled.";
+        button.setAttribute("aria-label", "Download video");
+        button.textContent = "↓";
         button.onclick = event => {
-          event.preventDefault(); event.stopPropagation();
+          event.preventDefault();
+          event.stopPropagation();
           const current = videoUrl(anchor.href);
           if (current) sendDownload(current, event.ctrlKey && event.shiftKey);
         };
-        holder.append(button);
+        entry.download = button;
       }
-      if (enabled("selectionMode")) {
+      if (enabled("selectionMode") && !entry.pick) {
         const pick = document.createElement("button");
-        pick.dataset.url = url; pick.className = "yqd-thumbnail-select"; pick.type = "button"; pick.hidden = !selecting;
-        pick.title = "Select video"; pick.setAttribute("aria-label", "Select video"); pick.textContent = "✓";
+        pick.className = "yqd-thumbnail-select";
+        pick.type = "button";
+        pick.title = "Select video";
+        pick.setAttribute("aria-label", "Select video");
+        pick.textContent = "✓";
         pick.onclick = event => {
-          event.preventDefault(); event.stopPropagation();
+          event.preventDefault();
+          event.stopPropagation();
           const url = videoUrl(anchor.href);
-          if (!url) return;
-          pick.dataset.url = url;
-          if (selected.has(url)) { selected.delete(url); pick.classList.remove("selected"); }
-          else { selected.add(url); pick.classList.add("selected"); }
+          if (!selecting || !url) return;
+          if (selected.has(url)) selected.delete(url);
+          else selected.set(url, Symbol());
+          selectionMessage = submitting ? "Queueing…" : "";
           updateToolbar();
         };
-        holder.append(pick);
+        entry.pick = pick;
       }
+      if (entry.download && entry.download.parentElement !== holder) holder.append(entry.download);
+      if (entry.pick && entry.pick.parentElement !== holder) holder.append(entry.pick);
     });
+    syncPicks();
   }
 
   function ensureSelectionLauncher() {
@@ -92,63 +129,104 @@
     if (launcher) return;
     launcher = document.createElement("button");
     launcher.id = "yqd-selection-launcher"; launcher.type = "button"; launcher.textContent = "Select videos";
-    launcher.onclick = () => { selecting = true; launcher.hidden = true; document.querySelectorAll(".yqd-thumbnail-select").forEach(item => { /** @type {HTMLElement} */(item).hidden = false; }); updateToolbar(); };
+    launcher.setAttribute("aria-expanded", "false");
+    launcher.setAttribute("aria-controls", "yqd-selection-toolbar");
+    launcher.onclick = () => {
+      selecting = true;
+      if (!submitting) selectionMessage = "";
+      launcher.hidden = true;
+      launcher.setAttribute("aria-expanded", "true");
+      updateToolbar();
+      document.getElementById("yqd-selection-toolbar")?.querySelector("[data-action=close]")?.["focus"]?.();
+    };
     document.body.append(launcher);
   }
 
-  function updateToolbar(message) {
+  function updateToolbar() {
+    syncPicks();
     let toolbar = document.getElementById("yqd-selection-toolbar");
     if (!selecting) { toolbar?.remove(); return; }
     if (!toolbar) {
-      toolbar = document.createElement("div"); toolbar.id = "yqd-selection-toolbar";
-      toolbar.innerHTML = '<span></span><button type="button" data-action="download">Download selected</button><button type="button" data-action="close">Done</button>';
-      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="close"]')).onclick = stopSelecting;
-      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).onclick = async () => {
-        if (submitting || !selected.size) return;
-        if (selected.size > 50) { updateToolbar("Select at most 50 per batch. All selections retained."); return; }
-        if (enabled("warnLarge") && !confirm("Queue " + selected.size + " current videos? Sizes unknown. Live streams may run indefinitely.")) return;
-        submitting = true;
-        updateToolbar("Queueing…");
-        let message;
-        try {
-          const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...selected] });
-          if (response.requestError) throw new Error(response.requestError);
-          const accepted = response.results.filter(item => item.queued);
-          for (const item of accepted) selected.delete(item.url);
-          document.querySelectorAll(".yqd-thumbnail-select.selected").forEach(item => {
-            if (!selected.has(/** @type {HTMLElement} */(item).dataset.url)) item.classList.remove("selected");
-          });
-          const failures = response.results.filter(item => !item.queued)
-            .map(item => item.url + " — " + (item.error || "Could not queue"));
-          message = [accepted.length + " queued, " + selected.size + " still selected", ...failures].join(" · ");
-        } catch (error) { message = error.message || "Could not queue downloads"; }
-        finally {
-          submitting = false;
-          updateToolbar(message);
-        }
+      toolbar = document.createElement("div");
+      toolbar.id = "yqd-selection-toolbar";
+      toolbar.setAttribute("role", "group");
+      toolbar.setAttribute("aria-label", "Video selection");
+      toolbar.innerHTML = '<div class="yqd-selection-copy"><span role="status"></span><small>Uses saved defaults</small></div><div class="yqd-selection-actions"><button type="button" data-action="download">Download selected</button><button type="button" data-action="close">Done</button></div>';
+      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="close"]')).onclick = () => {
+        stopSelecting();
+        document.getElementById("yqd-selection-launcher")?.focus?.();
       };
+      /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).onclick = submitSelection;
       document.body.append(toolbar);
     }
-    toolbar.querySelector("span").textContent = message || `${selected.size} selected`;
+    const label = toolbar.querySelector("span");
+    const text = selectionMessage || (submitting ? "Queueing…" :
+      selected.size > 50 ? selected.size + " selected · select at most 50 per batch" : selected.size + " selected");
+    if (label.textContent !== text) label.textContent = text;
     /** @type {HTMLButtonElement} */(toolbar.querySelector('[data-action="download"]')).disabled = submitting || selected.size === 0;
   }
 
+  async function submitSelection() {
+    if (submitting || !selecting || !selected.size) return;
+    if (selected.size > 50) {
+      selectionMessage = "Select at most 50 per batch. All selections retained.";
+      updateToolbar();
+      return;
+    }
+    if (enabled("warnLarge") && !confirm("Queue " + selected.size + " current videos? Sizes unknown. Live streams may run indefinitely.")) return;
+    const submitted = new Map(selected);
+    const version = selectionVersion;
+    submitting = true;
+    selectionMessage = "Queueing…";
+    updateToolbar();
+    try {
+      const response = await api.runtime.sendMessage({ type: "BATCH_DOWNLOAD", urls: [...submitted.keys()] });
+      if (response?.requestError || !Array.isArray(response?.results)) throw new Error(response?.requestError);
+      const outcomes = response.results.filter(item => submitted.has(item.url));
+      const accepted = outcomes.filter(item => item.queued);
+      if (version === selectionVersion) {
+        for (const item of accepted) if (selected.get(item.url) === submitted.get(item.url)) selected.delete(item.url);
+      }
+      const failures = outcomes.filter(item => !item.queued)
+        .map(item => item.url + " · " + (item.error || "Could not queue"));
+      selectionMessage = [accepted.length + " queued, " + selected.size + " still selected", ...failures].join(" · ");
+    } catch (error) {
+      selectionMessage = error.message || "Batch unconfirmed. Check Downloads before trying again.";
+    } finally {
+      submitting = false;
+      updateToolbar();
+    }
+  }
+
   function stopSelecting() {
-    selecting = false; selected.clear();
+    if (!selecting) return;
+    selecting = false;
+    selectionVersion++;
+    selectionMessage = "";
+    selected.clear();
     document.getElementById("yqd-selection-toolbar")?.remove();
-    const launcher = document.getElementById("yqd-selection-launcher"); if (launcher) launcher.hidden = false;
-    document.querySelectorAll(".yqd-thumbnail-select").forEach(item => { /** @type {HTMLElement} */(item).hidden = true; item.classList.remove("selected"); });
+    const launcher = document.getElementById("yqd-selection-launcher");
+    if (launcher) {
+      launcher.hidden = false;
+      launcher.setAttribute("aria-expanded", "false");
+    }
+    syncPicks();
   }
 
   function cleanupDecorations() {
-    document.querySelectorAll(".yqd-thumbnail-download,.yqd-thumbnail-select").forEach(item => item.remove());
-    document.querySelectorAll("[data-yqd-decorated]").forEach(item => { delete /** @type {HTMLElement} */(item).dataset.yqdDecorated; });
-    document.querySelectorAll(".yqd-thumbnail-holder").forEach(item => item.classList.remove("yqd-thumbnail-holder"));
+    for (const [anchor, entry] of decorated) removeDecoration(anchor, entry);
   }
 
   function tick() {
-    if (lastUrl !== location.href) { lastUrl = location.href; document.getElementById("yqd-download-button")?.remove(); }
-    injectWatchButton(); decorateThumbnails(); ensureSelectionLauncher();
+    if (lastUrl !== location.href) {
+      lastUrl = location.href;
+      hoveredUrl = null;
+      document.getElementById("yqd-download-button")?.remove();
+      stopSelecting();
+    }
+    injectWatchButton();
+    decorateThumbnails();
+    ensureSelectionLauncher();
   }
 
   document.addEventListener("mouseover", event => {
@@ -166,7 +244,7 @@
       scheduled = true;
       globalThis.requestAnimationFrame(() => { scheduled = false; tick(); });
     }
-  }).observe(document.documentElement, { childList: true, subtree: true });
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href"] });
   api.storage.local.get("settings").then(result => { settings = result.settings || {}; tick(); });
   api.storage.onChanged.addListener(changes => {
     if (!changes.settings) return;

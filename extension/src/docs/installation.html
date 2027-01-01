@@ -1,1 +1,38 @@
-<!doctype html><html><head><meta charset="utf-8"><title>Setup · YouTube Quick Downloader</title><style>body{font:16px/1.6 system-ui;max-width:760px;margin:40px auto;padding:0 20px}code,pre{background:#8882;border-radius:5px;padding:2px 5px}pre{padding:14px;overflow:auto}</style></head><body><h1>Native companion setup</h1><p>The extension needs a local Python companion because browsers cannot run yt-dlp or FFmpeg directly.</p><ol><li>Install Python 3.11 with the py launcher, Node.js 22+, and FFmpeg and ffprobe 7.1 or newer. Put both executables from the same installation directory on PATH.</li><li>Open PowerShell in the project directory.</li><li>Run:</li></ol><pre>powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -FirefoxExtensionId youtube-quick-downloader@local</pre><p>Then restart Firefox and reopen the popup. See the project README for Chromium and uninstall steps.</p></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Companion setup · YouTube Quick Downloader</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <style>
+    section { margin-top: 16px; }
+    h2 { font-size: 18px; }
+    section > * + * { margin-top: 8px; }
+    pre { overflow: auto; padding: 10px; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <h1>Companion setup</h1>
+    <p>Install Python 3.11 with the Windows py launcher, Node.js 22 or later, and FFmpeg and FFprobe 7.1 or later. Put both media executables from the same installation on PATH.</p>
+    <section>
+      <h2>Firefox</h2>
+      <p>From the project directory, run the installer. Load <code>dist/firefox/manifest.json</code> as a temporary extension from <code>about:debugging</code> after restarting Firefox.</p>
+      <pre class="surface"><code>powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1</code></pre>
+    </section>
+    <section>
+      <h2>Chromium</h2>
+      <p>Load <code>dist/chromium</code> as an unpacked extension, copy its 32-character ID and substitute it for <code>YOUR_ID</code>. Restart the browser after registering the companion.</p>
+      <pre class="surface"><code>powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1 -RegisterChromium -ChromiumExtensionId YOUR_ID</code></pre>
+    </section>
+    <section>
+      <h2>Diagnostics</h2>
+      <p>Run the checker from the project directory. For Chromium, append <code>-ChromiumExtensionId YOUR_ID</code>. Return to Settings to check the connection from the browser.</p>
+      <pre class="surface"><code>powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-installation.ps1</code></pre>
+      <a href="../options/index.html">Open Settings</a>
+    </section>
+  </main>
+</body>
+</html>

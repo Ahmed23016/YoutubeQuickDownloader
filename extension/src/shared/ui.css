@@ -1,0 +1,75 @@
+:root {
+  color-scheme: light dark;
+  --canvas: #f7f5f4;
+  --surface: #fff;
+  --subtle: #f1eeec;
+  --ink: #252122;
+  --muted: #62595a;
+  --border: #ded7d6;
+  --field-border: #8b7c7e;
+  --accent: #a82f36;
+  --accent-strong: #8d222b;
+  --accent-soft: #f7e5e6;
+  --focus: #2265a3;
+  --success: #25664b;
+  --warning: #80500f;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #191617;
+    --surface: #241f21;
+    --subtle: #312a2c;
+    --ink: #f5edef;
+    --muted: #c4b8bb;
+    --border: #4a3e41;
+    --field-border: #9d898d;
+    --accent: #f39499;
+    --accent-strong: #ffafb2;
+    --accent-soft: #47272b;
+    --focus: #89bdf0;
+    --success: #91d6ad;
+    --warning: #f2c37b;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+h1, h2, h3, p { margin: 0; }
+button, input, select { font: inherit; }
+button, select, input:not([type="checkbox"], [type="radio"]) {
+  min-height: 34px;
+  max-width: 100%;
+  border: 1px solid var(--field-border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 5px 9px;
+}
+button, summary { cursor: pointer; }
+button { font-weight: 650; }
+button:hover:not(:disabled) { background: var(--subtle); }
+button:disabled, button[aria-disabled="true"], select:disabled { opacity: .63; cursor: default; }
+button.primary { background: #a82f36; border-color: #a82f36; color: #fff; }
+button.primary:hover:not(:disabled) { background: #8d222b; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+input[type="checkbox"], input[type="radio"], progress { accent-color: var(--accent); }
+.muted, .hint { color: var(--muted); }
+.hint { font-size: .92em; }
+.surface { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand img { flex: none; width: 26px; height: 26px; }
+.page { max-width: 960px; margin-inline: auto; padding: 20px clamp(12px, 4vw, 36px) 36px; }
+.page-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.page-heading h1 { font-size: 26px; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+@media (forced-colors: active) {
+  :root { --border: CanvasText; --field-border: ButtonText; --focus: Highlight; }
+  button.primary { border-color: ButtonText; }
+  button:disabled, button[aria-disabled="true"], select:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+}
