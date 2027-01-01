@@ -9,7 +9,7 @@ test("selection during submission cannot resubmit and rejections retain their re
     append(item){if(item.className==='yqd-thumbnail-select')picks.push(item);if(item.id)elements.set(item.id,item);},
     querySelector(sel){return sel==='span'?this.label??=elt('span'):sel.includes('download')?this.download??=elt('button'):sel.includes('close')?this.close??=elt('button'):null;}};
   }
-  const anchors=Array.from({length:3},(_,i)=>({dataset:{},href:'https://www.youtube.com/watch?v=fixture'+i,parentElement:elt()}));
+  const anchors=Array.from({length:51},(_,i)=>({dataset:{},href:'https://www.youtube.com/watch?v=fixture'+i,parentElement:elt()}));
   globalThis.document={body:elt(),documentElement:{},createElement:elt,getElementById:id=>elements.get(id),addEventListener(){},
    querySelector:()=>null,querySelectorAll:s=>s.startsWith('a#')?anchors:s==='.yqd-thumbnail-select'?picks:[]};
   globalThis.MutationObserver=class{observe(){}};
@@ -22,9 +22,22 @@ test("selection during submission cannot resubmit and rejections retain their re
   await new Promise(r=>setTimeout(r,0));
   elements.get('yqd-selection-launcher').onclick();
   const event={preventDefault(){},stopPropagation(){}};
+  const toolbar = elements.get("yqd-selection-toolbar");
+  assert.equal(toolbar.download.disabled,true);
+  await toolbar.download.onclick();
+  assert.equal(submissions.length,0);
+  for (const pick of picks) pick.onclick(event);
+  await toolbar.download.onclick();
+  assert.equal(submissions.length,0);
+  assert.match(toolbar.label.textContent,/All selections retained/);
+  picks[50].onclick(event);
+  const boundary = toolbar.download.onclick();
+  assert.equal(submissions[0].message.urls.length,50);
+  submissions.shift().resolve({results:[]});
+  await boundary;
+  for (const pick of picks.slice(0,50)) pick.onclick(event);
   picks[0].onclick(event);
   picks[1].onclick(event);
-  const toolbar=elements.get('yqd-selection-toolbar');
   const first=toolbar.download.onclick({currentTarget:toolbar.download});
   picks[2].onclick(event);
   assert.equal(toolbar.download.disabled,true);
@@ -73,7 +86,7 @@ test("reopening selection during submission enables the current toolbar when it 
   const pending = old.download.onclick({currentTarget:old.download});
   old.close.onclick();
   launcher.onclick();
-  picks[2].onclick(click);
+  picks[0].onclick(click);
   const current = elements.get("yqd-selection-toolbar");
   assert.notEqual(current,old);
   assert.equal(current.download.disabled,true);
