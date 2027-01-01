@@ -35,7 +35,7 @@
 body { margin: 0; background: var(--canvas); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
 h1, h2, h3, p { margin: 0; }
 button, input, select { font: inherit; }
-button, select, input:not([type="checkbox"]) {
+button, select, input:not([type="checkbox"], [type="radio"]) {
   min-height: 34px;
   max-width: 100%;
   border: 1px solid var(--border);

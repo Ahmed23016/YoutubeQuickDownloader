@@ -8,6 +8,7 @@ let loadVersion = 0;
 let submitting = false;
 let submittedVersion = -1;
 let sourceEditorOpen = false;
+let sourceName;
 let companionKnown = false;
 /** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
@@ -33,15 +34,15 @@ async function activeUrl() {
   const query = new URLSearchParams(location.search).get("url");
   if (query) {
     globalThis.history.replaceState(null, "", location.pathname);
-    return query;
+    return {input: query, source: "YouTube action"};
   }
   const session = await api.storage.session?.get("selectedUrl");
   if (session?.selectedUrl) {
     await api.storage.session.remove("selectedUrl");
-    if (Date.now() - session.selectedUrl.time < 10000) return session.selectedUrl.url;
+    if (Date.now() - session.selectedUrl.time < 10000) return {input: session.selectedUrl.url, source: "YouTube action"};
   }
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
-  return tab?.url;
+  return {input: tab?.url, source: "Current tab"};
 }
 
 function applyMethodVisibility() {
@@ -101,7 +102,7 @@ function sourceProblem(title, text, retry = false, setup = false) {
   $("setup").hidden = !setup;
 }
 
-async function loadMedia(input, manual = false) {
+async function loadMedia(input, source, manual = false) {
   const version = ++loadVersion;
   showLoading();
   try { url = normalizeYouTubeUrl(input); }
@@ -116,6 +117,7 @@ async function loadMedia(input, manual = false) {
     sourceProblem("Choose a YouTube video", settings.urlInput ? "Open a video on YouTube or enter its link." : "Open a video on YouTube. You can enable link entry in Settings.");
     return;
   }
+  sourceName = source;
   $("urlInput").value = url;
   try {
     const pong = await send("PING");
@@ -152,8 +154,8 @@ async function load() {
     if (area === "local" && changes.settings) applySettings(globalThis.yqdPolicy.normalize(changes.settings.newValue));
   });
   detectClipboard();
-  const initialUrl = await activeUrl();
-  if (!loadVersion) await loadMedia(initialUrl);
+  const {input, source} = await activeUrl();
+  if (!loadVersion) await loadMedia(input, source);
 }
 
 function render(data) {
@@ -164,7 +166,7 @@ function render(data) {
   sourceEditorOpen = false;
   applyMethodVisibility();
   $("title").textContent = data.title || "Untitled"; $("byline").textContent = data.channel || "Unknown channel";
-  $("facts").textContent = [data.duration && duration(data.duration), data.isLive ? "Live" : pageType(url),
+  $("facts").textContent = [sourceName, data.duration && duration(data.duration), data.isLive ? "Live" : pageType(url),
     data.playlist && data.playlistCount != null && `${data.playlistCount} items`].filter(Boolean).join(" · ");
   const quality = $("quality");
   const heights = new Set(data.qualities.map(item => Number(item.height)));
@@ -240,12 +242,12 @@ $("change").onclick = () => {
 };
 $("urlForm").onsubmit = event => {
   event.preventDefault();
-  if (settings?.urlInput) loadMedia($("urlInput").value.trim(), true);
+  if (settings?.urlInput) loadMedia($("urlInput").value.trim(), "Entered link", true);
 };
 $("clipboard").onclick = () => {
-  if (settings.urlInput && settings.clipboardDetection && copiedUrl) loadMedia(copiedUrl);
+  if (settings.urlInput && settings.clipboardDetection && copiedUrl) loadMedia(copiedUrl, "Copied link");
 };
-$("retrySource").onclick = () => { if (url) loadMedia(url); };
+$("retrySource").onclick = () => { if (url) loadMedia(url, sourceName); };
 $("download").onclick = async () => {
   if (!metadata || submitting || submittedVersion === loadVersion) return;
   const options = selectedOptions();
@@ -266,7 +268,10 @@ $("download").onclick = async () => {
       if (version === loadVersion) api.runtime.sendMessage({ type: "OPEN_PROGRESS" }).catch(() => {});
     }, 400);
   } catch (error) {
-    $("message").textContent = error.message || "Start unconfirmed. Check Downloads and the destination before retrying.";
+    const message = error.message;
+    $("message").textContent = !message || /receiving end|port closed|message channel|extension context/i.test(message)
+      ? "Start unconfirmed. Check Downloads and the destination before retrying."
+      : message;
   } finally {
     submitting = false;
     refreshSummary();

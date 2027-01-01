@@ -3,7 +3,7 @@
 | Visible control | Effective behavior |
 |---|---|
 | Page actions, watch button, thumbnail buttons, context menu, hover shortcut, selection | Page integration only. The toolbar remains available. Quick downloads need Ctrl+Shift and an enabled button. |
-| Paste and clipboard | Paste is local. Clipboard detection defaults off on new installs. When enabled the popup reads text locally and offers a supported link. Older records require fresh consent because prior saves could enable detection by default. Changing this toggle updates the open popup immediately. The background serializes settings patches. |
+| Paste and clipboard | Paste is local. Clipboard detection defaults off on new installs. When clipboard suggestions and link entry are both enabled in Settings, the popup reads text locally and offers a supported link. Older records require fresh consent because prior saves could enable detection by default. Changing this toggle updates the open popup immediately. Use Save settings to commit changes or Discard changes to restore saved values. The background serializes settings patches. |
 | Notifications | Completion only. Partial playlists appear in Downloads. |
 | Format, MP3 bitrate, MP4 mode, maximum height | Shared defaults for popup, quick and batch. Compatible requires H.264 and AAC. Best can remux source codecs without transcoding. Height is a ceiling. A missing saved ceiling stays in force. Actual single-item results appear in Downloads. |
 | Prefer 50+ FPS | Preference within the mode and height limit. May lower resolution. No exact FPS, codec or HDR selector. |
