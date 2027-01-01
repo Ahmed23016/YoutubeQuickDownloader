@@ -75,11 +75,11 @@ test("popup discards late playlist metadata, resets scope and sends the selected
 });
 
 test("open popup requires consent, enables immediately and ignores reads after disable", async()=>{
-  let reads=0, finish;
-  const toggle = {dataset:{method:"clipboardDetection"}};
+  let reads=0, finish, receiveSettings;
+
   const fields = {};
   globalThis.document = {
-    querySelectorAll:s=>s==="input[data-method]"?[toggle]:[],
+    querySelectorAll:()=>[],
     getElementById:id=>fields[id]??={lastElementChild:{}}
   };
   Object.defineProperty(globalThis.navigator,"clipboard",{value:{readText(){
@@ -87,15 +87,23 @@ test("open popup requires consent, enables immediately and ignores reads after d
     return reads===1 ? Promise.resolve("https://youtu.be/fixture") : new Promise(resolve=>{finish=resolve;});
   }}, configurable:true});
   globalThis.browser = {
-    storage:{local:{get:async()=>({settings:{clipboardDetection:true}})}},
+    storage:{
+      local:{get:async()=>({settings:{clipboardDetection:true}})},
+      onChanged:{addListener(listener){ receiveSettings=listener; }}
+    },
     tabs:{query:async()=>[{url:"about:blank"}]},
-    runtime:{sendMessage:async({changes})=>({settings:globalThis.yqdPolicy.normalize({...changes,clipboardConsentVersion:1})})}
+    runtime:{sendMessage:async()=>{}}
   };
   await import("../src/popup/index.js?clipboard");
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(reads,0);
-  assert.equal(toggle.checked,false);
-  async function change(value) { toggle.checked=value; await toggle.onchange(); }
+  assert.equal(fields.clipboard.hidden,true);
+  async function change(value, urlInput = true) {
+    receiveSettings({settings:{newValue:{clipboardDetection:value, clipboardConsentVersion:Number(value), urlInput}}}, "local");
+    await Promise.resolve();
+  }
+  await change(true, false);
+  assert.equal(reads,0,"link entry must permit the suggestion");
   await change(true);
   assert.equal(reads,1);
   assert.equal(fields.clipboard.hidden,false);

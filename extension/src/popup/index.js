@@ -1,5 +1,5 @@
 import { normalizeYouTubeUrl, pageType } from "../shared/urls.js";
-import { getSettings, saveSettings } from "../shared/settings.js";
+import { getSettings } from "../shared/settings.js";
 
 const api = globalThis.browser || globalThis.chrome;
 let url, metadata, settings, copiedUrl;
@@ -44,26 +44,6 @@ async function activeUrl() {
   return tab?.url;
 }
 
-function configureMethods() {
-  document.querySelectorAll("input[data-method]").forEach(input => {
-    const field = /** @type {HTMLInputElement} */(input);
-    field.checked = Boolean(settings[field.dataset.method]);
-    field.onchange = async () => {
-      try {
-        applySettings(await saveSettings({ [field.dataset.method]: field.checked }));
-      } catch {
-        field.checked = !field.checked;
-        $("methodSaved").textContent = "Could not save this preference";
-        return;
-      }
-      applyMethodVisibility();
-      $("methodSaved").textContent = "Saved";
-      setTimeout(() => { $("methodSaved").textContent = ""; }, 1200);
-    };
-  });
-  applyMethodVisibility();
-}
-
 function applyMethodVisibility() {
   $("urlForm").hidden = !settings.urlInput;
   $("clipboard").hidden = !settings.urlInput || !settings.clipboardDetection || !copiedUrl;
@@ -77,7 +57,7 @@ function applySettings(next) {
   settings = next;
   $("originalTab").hidden = !settings.originalAudio;
   if (!settings.originalAudio && outputType === "original-audio") setType("mp4");
-  configureMethods();
+  applyMethodVisibility();
   if (changed) detectClipboard();
   refreshSummary();
 }
@@ -167,7 +147,7 @@ async function load() {
   $("thumbnailCover").checked = settings.embedThumbnail;
   $("originalTab").hidden = !settings.originalAudio;
   setType(globalThis.yqdPolicy.options(settings).outputType);
-  configureMethods();
+  applyMethodVisibility();
   api.storage.onChanged?.addListener((changes, area) => {
     if (area === "local" && changes.settings) applySettings(globalThis.yqdPolicy.normalize(changes.settings.newValue));
   });

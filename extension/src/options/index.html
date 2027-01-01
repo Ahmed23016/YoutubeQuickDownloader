@@ -1,8 +1,73 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Settings · YouTube Quick Downloader</title><link rel="stylesheet" href="options.css"></head><body><header><img src="../icons/icon-96.svg"><div><h1>YouTube Quick Downloader</h1><p>Settings</p></div></header><main><form id="form">
-<section><h2>General</h2><label class="check"><input name="extensionEnabled" type="checkbox"> Enable YouTube page actions and context menu</label><label class="check"><input name="downloadButton" type="checkbox"> Show Download button on YouTube</label><label class="check"><input name="quickDownload" type="checkbox"> Quick download with Ctrl + Shift + click</label><label class="check"><input name="notifications" type="checkbox"> Completion notifications</label></section>
-<section><h2>Video</h2><label>Default format<select name="defaultOutputType"><option value="mp4">MP4</option><option value="mp3">MP3</option><option value="original-audio">Original audio</option></select></label><label>MP4 mode<select name="mp4Mode"><option value="compatible">Compatible MP4</option><option value="best">Best-quality MP4</option></select></label><label class="check"><input name="prefer60fps" type="checkbox"> Prefer 50+ FPS, even at lower resolution</label><label>Default maximum height in pixels (or best)<input type="text" pattern="best|[1-9][0-9]{1,3}" name="defaultQuality"></label><label class="check"><input name="warnLarge" type="checkbox"> Confirm large, live or unknown-size downloads</label></section>
-<section><h2>Audio</h2><label>Default MP3 bitrate<select name="mp3Bitrate"><option value="128">128 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option></select></label><label class="check"><input name="embedThumbnail" type="checkbox"> MP3 only · Embed thumbnail as cover art</label><label class="check"><input name="embedMetadata" type="checkbox"> MP3 only · Embed metadata</label><label class="check"><input name="originalAudio" type="checkbox"> Show original-audio option</label></section>
-<section><h2>Playlists</h2><label>Default scope<select name="playlistDefault"><option value="current">Current video only</option><option value="all">Entire playlist</option></select></label><p>Always indexed in the configured folder. Unavailable entries count as skipped or failed.</p></section>
-<section><h2>Authentication</h2><label class="check"><input name="useBrowserCookies" type="checkbox"> Allow yt-dlp to read my local browser session</label><label>Browser<select name="cookieBrowser"><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option></select></label><p class="note">Cookies remain local, are never returned to the extension, and are used only for content your account can already access.</p></section>
-<section><h2>Companion</h2><p>Folders, concurrency and partial retention are set in the companion config.json. Restart the companion after changes. Updates are manual.</p></section>
-<button type="submit" disabled>Save settings</button><span id="saved" role="status"></span></form></main><script type="module" src="index.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings · YouTube Quick Downloader</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-heading">
+      <div><p class="brand muted"><img src="../icons/icon-96.svg" alt="">YouTube Quick Downloader</p><h1>Settings</h1></div>
+      <a href="../progress/index.html">Downloads</a>
+    </header>
+    <form id="form">
+      <div class="settings-grid">
+        <fieldset class="surface" id="defaults" disabled>
+          <legend>Download defaults</legend>
+          <p class="hint">The popup, quick downloads and batches start with the same saved defaults. Popup edits apply to that download.</p>
+          <label>Default format<select name="defaultOutputType"><option value="mp4">MP4 video</option><option value="mp3">MP3 audio</option><option value="original-audio">Original audio</option></select></label>
+          <label>Default maximum height in pixels or “best”<input name="defaultQuality" required pattern="best|[1-9][0-9]{1,3}" aria-describedby="height-help"></label>
+          <p class="hint" id="height-help">Enter “best” or a height from 10 to 9999. Actual resolution can be lower.</p>
+          <label>MP4 mode<select name="mp4Mode"><option value="compatible">Compatible · H.264 + AAC</option><option value="best">Best quality · source codecs</option></select></label>
+          <label class="check"><input name="prefer60fps" type="checkbox"> Prefer 50+ FPS, even at lower resolution</label>
+          <label>Default MP3 bitrate<select name="mp3Bitrate"><option value="128">128 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option></select></label>
+          <label class="check"><input name="embedThumbnail" type="checkbox"> Embed MP3 cover art</label>
+          <label class="check"><input name="embedMetadata" type="checkbox"> Embed MP3 metadata</label>
+          <label class="check"><input name="originalAudio" type="checkbox"> Offer Original audio as a download format</label>
+          <label>Default scope for watch links with a playlist<select name="playlistDefault"><option value="current">Current video only</option><option value="all">Entire playlist</option></select></label>
+          <p class="hint">Whole playlists always require confirmation. Quick downloads and batches use individual videos.</p>
+          <label class="check"><input name="warnLarge" type="checkbox"> Confirm large, live or unknown-size downloads</label>
+          <label class="check"><input name="notifications" type="checkbox"> Show completion notifications</label>
+        </fieldset>
+        <div class="settings-stack">
+          <fieldset class="surface" id="methods" disabled>
+            <legend>Download methods</legend>
+            <p class="hint">The browser toolbar remains available with page actions disabled.</p>
+            <label class="check"><input name="extensionEnabled" type="checkbox"> Enable YouTube page actions and context menu</label>
+            <label class="check"><input name="downloadButton" type="checkbox"> Show Download on watch pages</label>
+            <label class="check"><input name="thumbnailButtons" type="checkbox"> Show buttons on video thumbnails</label>
+            <label class="check"><input name="contextMenu" type="checkbox"> Show the right-click download action</label>
+            <label class="check"><input name="urlInput" type="checkbox"> Allow link entry in the popup</label>
+            <label class="check"><input name="keyboardShortcut" type="checkbox"> Enable Alt + Shift + D over a video link</label>
+            <label class="check"><input name="selectionMode" type="checkbox"> Allow multi-video selection</label>
+            <label class="check"><input name="quickDownload" type="checkbox"> Quick download with Ctrl + Shift + click</label>
+          </fieldset>
+          <fieldset class="surface" id="privacy" disabled>
+            <legend>Privacy</legend>
+            <label class="check"><input name="clipboardDetection" type="checkbox" aria-describedby="clipboardNotice"> Suggest YouTube links copied to the clipboard</label>
+            <p id="clipboardNotice" class="hint">Saving this choice allows the popup to read your clipboard locally when link entry is enabled. Turn it off to stop new reads.</p>
+            <label class="check"><input name="useBrowserCookies" type="checkbox" aria-describedby="sessionNotice"> Allow yt-dlp to read the selected local browser session</label>
+            <label>Browser<select name="cookieBrowser"><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option></select></label>
+            <p id="sessionNotice" class="hint">For media you are authorized to save. Cookies stay local and are never returned to the extension.</p>
+          </fieldset>
+        </div>
+      </div>
+      <div class="save-bar surface">
+        <p id="saved" role="status">Loading preferences…</p>
+        <div class="settings-actions"><button type="button" id="discard" disabled>Discard changes</button><button type="submit" class="primary" id="save" disabled>Save settings</button></div>
+      </div>
+    </form>
+    <section class="surface setup" aria-labelledby="setupTitle">
+      <h2 id="setupTitle">Companion and setup</h2>
+      <p id="companion" role="status">Checking companion…</p>
+      <p class="hint">Requires FFmpeg and FFprobe 7.1 or later from the same supported installation. The setup guide includes the Windows installation checker.</p>
+      <p class="hint">The companion owns folder configuration. The documented defaults are Downloads/YouTube/Video and Downloads/YouTube/Audio. Custom locations are set in the companion’s config.json.</p>
+      <div class="settings-actions"><button id="check">Check connection</button><a href="../docs/installation.html" target="_blank" rel="noopener">Setup and diagnostics</a></div>
+    </section>
+  </main>
+  <script type="module" src="index.js"></script>
+</body>
+</html>
