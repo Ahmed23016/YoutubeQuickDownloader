@@ -1,1 +1,41 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Downloads · YouTube Quick Downloader</title><link rel="stylesheet" href="progress.css"></head><body><header><div><h1>Downloads</h1><p>Jobs continue through the local companion when this page is closed.</p></div><button id="clear">Remove finished</button></header><main><div id="empty">No downloads yet.</div><div id="jobs"></div></main><script type="module" src="index.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Downloads · YouTube Quick Downloader</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="progress.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-heading">
+      <div>
+        <p class="brand muted"><img src="../icons/icon-96.svg" alt="">YouTube Quick Downloader</p>
+        <h1>Downloads</h1>
+        <p class="muted">Jobs from the current companion session. Restarting the companion clears these records. Saved files remain.</p>
+      </div>
+      <a href="../options/index.html">Settings</a>
+    </header>
+    <div id="connection" class="surface connection">
+      <p id="connectionText" role="status">Connecting to the companion…</p>
+      <button id="reconnect" hidden>Reconnect</button>
+    </div>
+    <p id="notice" role="status"></p>
+    <div class="groups">
+      <section aria-labelledby="activeHeading">
+        <h2 id="activeHeading">Active</h2>
+        <p id="activeEmpty" class="muted">No active downloads.</p>
+        <div id="jobs" class="jobs"></div>
+      </section>
+      <section aria-labelledby="finishedHeading">
+        <div class="section-header"><h2 id="finishedHeading">Finished</h2><button id="clear" disabled>Clear finished records</button></div>
+        <p class="hint">The companion retains up to 100 job records. Clearing finished records leaves files on disk and removes their retry context.</p>
+        <p id="finishedEmpty" class="muted">No finished downloads.</p>
+        <div id="finishedJobs" class="jobs"></div>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="index.js"></script>
+</body>
+</html>
