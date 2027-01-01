@@ -1,16 +1,83 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>YouTube Quick Downloader</title><link rel="stylesheet" href="popup.css"></head>
-<body><header><div class="brand"><img src="../icons/icon-96.svg" alt=""><div><h1>YouTube Quick Downloader</h1><p>Download video or audio</p></div></div><button id="settings" class="icon" title="Settings">⚙</button></header>
-<main><div id="native" class="status"><span class="dot"></span><span>Connecting to downloader…</span></div>
-<section id="linkTools"><form id="urlForm"><label for="urlInput">YouTube URL</label><div class="url-row"><input id="urlInput" type="url" placeholder="Paste a video, Short, live, or playlist URL"><button type="submit">Open</button></div></form><button id="clipboard" class="secondary compact" hidden>Use copied YouTube link</button></section>
-<section id="unsupported" hidden><div class="empty">Choose a video from YouTube, paste its URL above, or use one of the enabled methods below.</div><button id="setup" class="secondary">Setup instructions</button></section>
-<section id="loading"><div class="skeleton thumbnail"></div><div class="skeleton line"></div><div class="skeleton line short"></div></section>
-<section id="media" hidden><img id="thumbnail" alt="Video thumbnail"><h2 id="title"></h2><p id="byline"></p><div id="facts" class="facts"></div>
-<div class="tabs" role="tablist"><button data-type="mp4" class="active">MP4</button><button data-type="mp3">MP3</button><button data-type="original-audio" id="originalTab">Original</button></div>
-<div id="videoOptions"><label>Quality<select id="quality"></select></label><label>MP4 mode<select id="mp4Mode"><option value="compatible">Compatible MP4 — requires H.264 + AAC</option><option value="best">Best-quality MP4 — source codecs</option></select></label><p class="hint">Maximum height only. FPS, codec availability and disk space can lower resolution. Check Downloads for the actual result.</p></div>
-<div id="audioOptions" hidden><label>MP3 bitrate<select id="bitrate"><option>128</option><option selected>192</option><option>256</option><option>320</option></select></label><label class="check"><input id="thumbnailCover" type="checkbox" checked> Embed thumbnail as cover art</label><p class="hint">Higher MP3 bitrates cannot restore detail absent from the source.</p></div>
-<div id="originalOptions" hidden><p class="hint">Preserves the highest-quality source audio without MP3 conversion. Output may be M4A, WebM, or Opus.</p></div>
-<div id="playlistOptions" hidden><label>Playlist<select id="playlist"><option value="false">Current video only</option><option value="true">Entire playlist</option></select></label></div>
-<div id="liveWarning" class="warning" hidden>Live downloads can run for a long time, create large files, and require final processing if stopped.</div>
-<p id="estimate" role="status"></p><button id="download" class="primary">Download</button><p id="message" class="message"></p></section>
-<button id="progress" class="secondary">View downloads</button><details id="methodSettings"><summary>Download methods</summary><p class="hint methods-hint">Choose where download actions appear. Changes apply immediately.</p><label class="check"><input data-method="thumbnailButtons" type="checkbox"> Buttons on video thumbnails</label><label class="check"><input data-method="contextMenu" type="checkbox"> Right-click menu</label><label class="check"><input data-method="urlInput" type="checkbox"> URL box in this popup</label><label class="check"><input data-method="clipboardDetection" type="checkbox"> Detect copied YouTube links</label><label class="check"><input data-method="keyboardShortcut" type="checkbox"> Alt + Shift + D on a hovered video</label><label class="check"><input data-method="selectionMode" type="checkbox"> Multi-video selection mode</label><p id="methodSaved" class="message"></p></details></main>
-<script type="module" src="index.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube Quick Downloader</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="popup-header">
+    <h1 class="brand"><img src="../icons/icon-96.svg" alt="">YouTube Quick Downloader</h1>
+    <nav aria-label="Extension"><button id="progress">Downloads</button><button id="settings">Settings</button></nav>
+  </header>
+  <main>
+    <div class="source-row">
+      <p id="native" class="status" role="status"><span>Checking companion…</span></p>
+      <button id="change" aria-expanded="false" aria-controls="linkTools" hidden>Change link</button>
+    </div>
+    <section id="linkTools" hidden>
+      <form id="urlForm" novalidate>
+        <label for="urlInput">YouTube link</label>
+        <div class="url-row"><input id="urlInput" type="url" aria-describedby="sourceError" placeholder="Paste a YouTube URL"><button type="submit">Load</button></div>
+        <p id="sourceError" role="status"></p>
+      </form>
+      <button id="clipboard" hidden>Use copied YouTube link</button>
+    </section>
+    <section id="unsupported" class="surface empty" hidden>
+      <h2 id="emptyTitle">Choose a YouTube video</h2>
+      <p id="emptyText" class="muted">Open a video on YouTube or enter a link.</p>
+      <div class="recovery"><button id="retrySource" hidden>Try loading again</button><button id="setup" hidden>Setup instructions</button></div>
+    </section>
+    <p id="loading" class="surface empty" role="status" hidden>Loading video details…</p>
+    <section id="media" hidden aria-labelledby="title">
+      <div class="media-identity surface">
+        <img id="thumbnail" alt="" width="92" height="52">
+        <div><h2 id="title"></h2><p id="byline" class="muted"></p><p id="facts" class="hint"></p></div>
+      </div>
+      <fieldset class="formats">
+        <legend>Format</legend>
+        <div class="format-choices">
+          <label><input type="radio" name="format" data-type="mp4" checked> MP4 video</label>
+          <label><input type="radio" name="format" data-type="mp3"> MP3 audio</label>
+          <label id="originalTab"><input type="radio" name="format" data-type="original-audio"> Original audio</label>
+        </div>
+      </fieldset>
+      <div id="playlistOptions" hidden><label>Download scope<select id="playlist"><option value="false">Current video only</option><option value="true">Entire playlist</option></select></label></div>
+      <details class="surface download-options">
+        <summary>Download options <span id="optionSummary" class="muted"></span></summary>
+        <div class="option-fields">
+          <div id="videoOptions">
+            <label>Maximum quality<select id="quality"></select></label>
+            <label>MP4 mode<select id="mp4Mode"><option value="compatible">Compatible · H.264 + AAC</option><option value="best">Best quality · source codecs</option></select></label>
+            <p class="hint">Frame rate, available codecs and disk space can lower resolution. Check Downloads for the actual result.</p>
+          </div>
+          <div id="audioOptions" hidden>
+            <label>MP3 bitrate<select id="bitrate"><option>128</option><option>192</option><option>256</option><option>320</option></select></label>
+            <label class="check"><input id="thumbnailCover" type="checkbox"> Embed thumbnail as cover art</label>
+            <p class="hint">Higher bitrates cannot restore source detail.</p>
+          </div>
+          <p id="originalOptions" class="hint" hidden>Source audio without codec conversion. The output extension depends on the source.</p>
+          <p id="inherited" class="hint"></p>
+        </div>
+      </details>
+      <p id="liveWarning" class="warning" hidden>Live downloads can run for a long time and create large files.</p>
+      <p id="estimate" class="hint"></p>
+      <button id="download" class="primary" disabled>Download</button>
+      <p id="destination" class="hint"></p>
+    </section>
+    <p id="message" class="message" role="status"></p>
+    <details id="methodSettings"><summary>Download methods</summary>
+      <label class="check"><input data-method="thumbnailButtons" type="checkbox"> Buttons on video thumbnails</label>
+      <label class="check"><input data-method="contextMenu" type="checkbox"> Right-click menu</label>
+      <label class="check"><input data-method="urlInput" type="checkbox"> URL box in this popup</label>
+      <label class="check"><input data-method="clipboardDetection" type="checkbox"> Detect copied YouTube links</label>
+      <label class="check"><input data-method="keyboardShortcut" type="checkbox"> Alt + Shift + D on a hovered video</label>
+      <label class="check"><input data-method="selectionMode" type="checkbox"> Multi-video selection mode</label>
+      <p id="methodSaved" role="status"></p>
+    </details>
+  </main>
+  <script type="module" src="index.js"></script>
+</body>
+</html>

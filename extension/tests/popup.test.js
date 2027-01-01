@@ -20,7 +20,7 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   const single = "https://www.youtube.com/watch?v=fixture";
   const choices = [{height:720,fps:30,codec:"avc1"},{height:720,fps:60,codec:"vp9",hdr:true}];
   const starts=[];
-  let resolveSlow;
+  let resolveSlow, resolveStart;
   const settings={defaultQuality:"720",mp4Mode:"compatible",prefer60fps:true,playlistDefault:"all"};
   globalThis.browser={
     storage:{local:{get:async()=>({settings})}},
@@ -32,7 +32,7 @@ test("popup discards late playlist metadata, resets scope and sends the selected
         const list=payload.url===playlist;
         return {data:{playlist:list,playlistOnly:list,title:list?"List":"Item",qualities:list?[]:choices}};
       }
-      if (requestType==="START_DOWNLOAD") { starts.push(payload); return {job:{}}; }
+      if (requestType==="START_DOWNLOAD") { starts.push(payload); return new Promise(resolve=>{resolveStart=resolve;}); }
     }}
   };
   const settle = ()=>new Promise(resolve=>setTimeout(resolve,0));
@@ -59,7 +59,18 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   await field("download").onclick();
   assert.equal(starts.length,0,"unknown size must warn");
   globalThis.confirm=()=>true;
+  const pending = field("download").onclick();
+  field("quality").onchange();
+  assert.equal(field("download").disabled,true);
+  await change("https://www.youtube.com/watch?v=other");
+  assert.equal(field("download").disabled,true);
   await field("download").onclick();
+  resolveStart({job:{}});
+  await pending;
+  assert.equal(field("download").disabled,false);
+  assert.match(field("message").textContent,/accepted/i);
+  await change("https://example.invalid/");
+  assert.doesNotMatch(field("native").className,/error/);
   assert.deepEqual(starts,[{url:single, options:globalThis.yqdPolicy.options(settings)}]);
 });
 
