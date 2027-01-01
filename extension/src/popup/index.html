@@ -10,12 +10,12 @@
 <body>
   <header class="popup-header">
     <h1 class="brand"><img src="../icons/icon-96.svg" alt="">YouTube Quick Downloader</h1>
-    <nav aria-label="Extension"><button id="progress">Downloads</button><button id="settings">Settings</button></nav>
+    <nav aria-label="Extension"><button type="button" id="progress">Downloads</button><button type="button" id="settings">Settings</button></nav>
   </header>
   <main>
     <div class="source-row">
       <p id="native" class="status" role="status"><span>Checking companion…</span></p>
-      <button id="change" aria-expanded="false" aria-controls="linkTools" hidden>Change link</button>
+      <button type="button" id="change" aria-expanded="false" aria-controls="linkTools" hidden>Change link</button>
     </div>
     <section id="linkTools" hidden>
       <form id="urlForm" novalidate>
@@ -23,18 +23,19 @@
         <div class="url-row"><input id="urlInput" type="url" aria-describedby="sourceError" placeholder="Paste a YouTube URL"><button type="submit">Load</button></div>
         <p id="sourceError" role="status"></p>
       </form>
-      <button id="clipboard" hidden>Use copied YouTube link</button>
+      <button type="button" id="clipboard" hidden>Use copied YouTube link</button>
     </section>
+    <p id="message" class="message" role="status"></p>
     <section id="unsupported" class="surface empty" hidden>
-      <h2 id="emptyTitle">Choose a YouTube video</h2>
+      <h2 id="emptyTitle" tabindex="-1">Choose a YouTube video</h2>
       <p id="emptyText" class="muted">Open a video on YouTube or enter a link.</p>
-      <div class="recovery"><button id="retrySource" hidden>Try loading again</button><button id="setup" hidden>Setup instructions</button></div>
+      <div class="recovery"><button type="button" id="retrySource" hidden>Try loading again</button><button type="button" id="setup" hidden>Setup instructions</button></div>
     </section>
-    <p id="loading" class="surface empty" role="status" hidden>Loading video details…</p>
+    <p id="loading" class="surface empty" tabindex="-1" hidden>Loading video details…</p>
     <section id="media" hidden aria-labelledby="title">
       <div class="media-identity surface">
         <img id="thumbnail" alt="" width="92" height="52">
-        <div><h2 id="title"></h2><p id="byline" class="muted"></p><p id="facts" class="hint"></p></div>
+        <div><h2 id="title" tabindex="-1"></h2><p id="byline" class="muted"></p><p id="facts" class="hint"></p></div>
       </div>
       <fieldset class="formats">
         <legend>Format</legend>
@@ -64,10 +65,9 @@
       </details>
       <p id="liveWarning" class="warning" hidden>Live downloads can run for a long time and create large files.</p>
       <p id="estimate" class="hint"></p>
-      <button id="download" class="primary" disabled>Download</button>
+      <button type="button" id="download" class="primary" disabled>Download</button>
       <p id="destination" class="hint"></p>
     </section>
-    <p id="message" class="message" role="status"></p>
   </main>
   <script type="module" src="index.js"></script>
 </body>

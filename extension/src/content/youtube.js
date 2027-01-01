@@ -76,11 +76,14 @@
     document.querySelectorAll(LINK_SELECTOR).forEach(node => {
       const anchor = /** @type {HTMLAnchorElement} */(node);
       const holder = anchor.parentElement;
-      if (decorated.has(anchor) || !holder || !videoUrl(anchor.href)) return;
-      const entry = {holder, download: null, pick: null};
-      decorated.set(anchor, entry);
+      if (!holder || !videoUrl(anchor.href)) return;
+      let entry = decorated.get(anchor);
+      if (!entry) {
+        entry = {holder, download: null, pick: null};
+        decorated.set(anchor, entry);
+      }
       holder.classList.add("yqd-thumbnail-holder");
-      if (enabled("thumbnailButtons")) {
+      if (enabled("thumbnailButtons") && !entry.download) {
         const button = document.createElement("button");
         button.className = "yqd-thumbnail-download";
         button.type = "button";
@@ -94,9 +97,8 @@
           if (current) sendDownload(current, event.ctrlKey && event.shiftKey);
         };
         entry.download = button;
-        holder.append(button);
       }
-      if (enabled("selectionMode")) {
+      if (enabled("selectionMode") && !entry.pick) {
         const pick = document.createElement("button");
         pick.className = "yqd-thumbnail-select";
         pick.type = "button";
@@ -114,8 +116,9 @@
           updateToolbar();
         };
         entry.pick = pick;
-        holder.append(pick);
       }
+      if (entry.download && entry.download.parentElement !== holder) holder.append(entry.download);
+      if (entry.pick && entry.pick.parentElement !== holder) holder.append(entry.pick);
     });
     syncPicks();
   }

@@ -34,26 +34,42 @@ function apply(settings, draft = {}) {
 }
 
 function update(message) {
-  const dirty = Boolean(committed && Object.keys(patch()).length);
+  const changes = committed ? patch() : {};
+  const dirty = Object.keys(changes).length > 0;
+  const draft = {...committed, ...changes};
+  const fallback = draft.defaultOutputType === "original-audio" &&
+    globalThis.yqdPolicy.options(draft).outputType === "mp4";
+  const effective = $("effectiveFormat");
+  effective.hidden = !fallback;
+  effective.textContent = fallback
+    ? (dirty ? "Effective default after saving" : "Effective default") +
+      " · MP4 video while Original audio is unavailable. The Original audio preference is kept."
+    : "";
+  $("form").dataset.dirty = String(dirty);
   save.disabled = discard.disabled = saving || !dirty;
   fieldsets.forEach(fieldset => { fieldset.disabled = saving || !committed; });
-  status.textContent = message || (dirty ? "Unsaved changes" : "Preferences up to date");
+  const text = message || (dirty ? "Unsaved changes" : "Preferences up to date");
+  if (status.textContent !== text) status.textContent = text;
 }
 
 form.oninput = () => update();
 discard.onclick = () => {
   if (!committed || saving) return;
+  const focused = document.activeElement === discard || document.activeElement === save;
   apply(committed);
   update("Changes discarded");
+  if (focused) status.focus();
 };
 form.onsubmit = async event => {
   event.preventDefault();
   if (!committed || saving || !form.reportValidity()) return;
   const changes = patch();
   if (!Object.keys(changes).length) return;
+  const focused = form.contains?.(document.activeElement) || document.activeElement === save;
   saving = true;
   deferred = undefined;
   update("Saving settings…");
+  if (focused) status.focus();
   let message;
   try {
     const saved = await saveSettings(changes);
@@ -66,6 +82,7 @@ form.onsubmit = async event => {
   } finally {
     saving = false;
     update(message);
+    if (document.activeElement === status) status.scrollIntoView?.({block: "nearest"});
   }
 };
 

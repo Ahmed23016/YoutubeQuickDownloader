@@ -1,3 +1,4 @@
+html { scroll-padding-block-end: 8rem; }
 .settings-grid, .settings-stack { display: grid; gap: 12px; align-items: start; }
 @media (min-width: 700px) { .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 fieldset, .setup { min-width: 0; margin: 0; padding: 12px; }
@@ -10,6 +11,8 @@ select, input:not([type="checkbox"]) { display: block; width: 100%; margin-top: 
 .hint { margin-top: 5px; overflow-wrap: anywhere; }
 .save-bar, .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .save-bar { justify-content: space-between; padding: 10px 12px; margin: 13px 0; }
+[data-dirty="true"] .save-bar { position: sticky; inset-block-end: 4px; z-index: 1; border-color: var(--field-border); }
+[data-dirty="true"] #saved, #effectiveFormat { color: var(--ink); font-weight: 650; }
 #saved { color: var(--muted); }
 .setup > * + * { margin-top: 7px; }
 #companion[data-state="connected"] { color: var(--success); }

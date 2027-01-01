@@ -8,6 +8,7 @@ const labels = {
   finalizing: "Finalizing and verifying", cancelling: "Cancelling", completed: "Completed",
   partial: "Partially completed", cancelled: "Cancelled", failed: "Failed"
 };
+const announcedStates = new Set([...terminal, "retrying", "cancelling"]);
 const formats = {mp4: "MP4 video", mp3: "MP3 audio", "original-audio": "Original audio"};
 const actions = {CANCEL_JOB: "Cancel", RETRY_JOB: "Retry", OPEN_OUTPUT_FOLDER: "Open folder"};
 const $ = id => document.getElementById(id);
@@ -29,8 +30,9 @@ async function send(requestType, payload = {}) {
 function accept(job, acknowledgement = false) {
   const prior = jobs.get(job.id);
   if (removed.has(job.id) || (prior && (acknowledgement || terminal.has(prior.status) ||
-      (job.revision ?? 0) < (prior.revision ?? 0)))) return;
+      (job.revision ?? 0) < (prior.revision ?? 0)))) return false;
   jobs.set(job.id, job);
+  return true;
 }
 
 function add(parent, tag, className = "", text = "") {
@@ -71,9 +73,25 @@ function playlist(counts) {
   return parts.length ? "Playlist · " + parts.join(" · ") : "";
 }
 
+function frameRate(value) {
+  if (!value) return "";
+  const ratio = /^(\d+)\/(\d+)$/.exec(value);
+  if (!ratio) return value + " fps";
+  const numerator = Number(ratio[1]);
+  const denominator = Number(ratio[2]);
+  if (!numerator || !denominator) return "";
+  const fps = numerator / denominator;
+  if (Number.isInteger(fps)) return fps + " fps";
+  return Number(fps.toFixed(3)) + " fps (" + value + ")";
+}
+
+function titleFor(job) {
+  return job.title || job.url || "YouTube media";
+}
+
 function verified(media, path) {
   const details = media && [media.container, media.video, media.audio, media.height && media.height + "p",
-    media.fps && media.fps + " fps", Number(media.bitrate) > 0 && Math.round(Number(media.bitrate) / 1000) + " kbps audio"]
+    frameRate(media.fps), Number(media.bitrate) > 0 && Math.round(Number(media.bitrate) / 1000) + " kbps audio"]
     .filter(Boolean).join(" · ");
   if (!details && !path) return "";
   const file = path?.split(/[\\/]/).at(-1);
@@ -85,6 +103,7 @@ function createCard(list, id) {
   card.dataset.id = id;
   const top = add(card, "div", "top");
   const title = add(top, "h3", "title");
+  title.tabIndex = -1;
   const state = add(top, "span", "state");
   const bar = /** @type {HTMLProgressElement} */(add(card, "progress"));
   bar.max = 100;
@@ -98,6 +117,7 @@ function createCard(list, id) {
   const buttons = new Map();
   for (const [type, text] of Object.entries(actions)) {
     const button = add(controls, "button", "", text);
+    button.setAttribute("type", "button");
     button.onclick = () => jobAction(id, type);
     buttons.set(type, button);
   }
@@ -113,8 +133,16 @@ function eligible(job, type) {
 function render() {
   let active = 0;
   let finished = 0;
+  const focused = /** @type {HTMLElement} */(document.activeElement);
+  let focusTarget;
   for (const [id, view] of cards) {
-    if (!jobs.has(id)) { view.card.remove(); cards.delete(id); }
+    if (jobs.has(id)) continue;
+    if (view.card.contains(focused)) {
+      focusTarget = connection === "disconnected" ? $("reconnect") :
+        $(view.card.parentElement === $("finishedJobs") ? "finishedHeading" : "activeHeading");
+    }
+    view.card.remove();
+    cards.delete(id);
   }
   for (const [id, job] of jobs) {
     const done = terminal.has(job.status);
@@ -126,13 +154,11 @@ function render() {
       view = createCard(list, id);
       cards.set(id, view);
     } else if (view.card.parentElement !== list) {
-      const focused = /** @type {HTMLElement} */(document.activeElement);
-      const restore = view.card.contains(focused);
+      if (view.card.contains(focused)) focusTarget = focused;
       list.append(view.card);
-      if (restore) focused.focus();
     }
     view.card.dataset.state = job.status;
-    setText(view.title, job.title || job.url || "YouTube media");
+    setText(view.title, titleFor(job));
     setText(view.state, labels[job.status] || "Working");
     const transferring = job.status === "downloading";
     view.bar.hidden = !transferring;
@@ -146,7 +172,9 @@ function render() {
     setText(view.result, verified(job.media, job.outputPath));
     setText(view.error, job.error || "");
     for (const [type, button] of view.buttons) {
-      button.hidden = !eligible(job, type);
+      const visible = eligible(job, type);
+      if (focused === button && !visible) focusTarget = view.title;
+      button.hidden = !visible;
       button.setAttribute("aria-disabled", String(connection === "disconnected" || pending.has(id) ||
         (clearing && type === "RETRY_JOB")));
     }
@@ -154,18 +182,27 @@ function render() {
   $("activeEmpty").hidden = connection !== "connected" || active > 0;
   $("finishedEmpty").hidden = connection !== "connected" || finished > 0;
   const clear = /** @type {HTMLButtonElement} */($("clear"));
-  clear.disabled = connection !== "connected" || !finished || clearing || pending.size > 0;
+  clear.disabled = connection !== "connected" || !finished;
+  clear.setAttribute("aria-disabled", String(clear.disabled || clearing || pending.size > 0));
+  if (focused === clear && clear.disabled) focusTarget = connection === "disconnected" ? $("reconnect") : $("finishedHeading");
+  focusTarget?.focus();
 }
 
 function showConnection(state) {
+  const reconnect = $("reconnect");
+  const hadFocus = document.activeElement === reconnect;
   connection = state;
   $("connection").dataset.state = state;
-  $("connectionText").textContent = {
+  const message = {
     loading: "Connecting to the companion…",
     connected: "Companion connected",
     disconnected: "Companion unavailable. Check your destination before retrying an unconfirmed download."
   }[state];
-  $("reconnect").hidden = state !== "disconnected";
+  const status = $("connectionText");
+  if (status.textContent !== message) status.textContent = message;
+  reconnect.hidden = state !== "disconnected";
+  if (hadFocus && reconnect.hidden) status.focus();
+  else if (document.activeElement === status && !reconnect.hidden) reconnect.focus();
 }
 
 async function jobAction(id, type) {
@@ -180,7 +217,12 @@ async function jobAction(id, type) {
     const reply = await send(type, {jobId: id});
     if (currentSession !== session) return;
     if (reply?.job) accept(reply.job, true);
-    if (type === "CANCEL_JOB") $("notice").textContent = "Cancel request acknowledged. See the job for its outcome.";
+    if (type === "CANCEL_JOB" && !announcedStates.has(jobs.get(id)?.status)) {
+      $("notice").textContent = "Cancel request acknowledged. See the job for its outcome.";
+    }
+    if (type === "RETRY_JOB" && reply?.job && !terminal.has(jobs.get(reply.job.id)?.status)) {
+      $("notice").textContent = "Retry accepted for " + titleFor(job) + ".";
+    }
   } catch {
     if (currentSession === session) $("notice").textContent =
       type === "RETRY_JOB" ? "Retry was not confirmed. Check Downloads and the destination before trying again." :
@@ -202,6 +244,7 @@ function disconnect() {
   removed.clear();
   clearing = false;
   $("notice").textContent = "";
+  $("jobAnnouncement").textContent = "";
   showConnection("disconnected");
   render();
 }
@@ -235,8 +278,14 @@ api.runtime.onMessage.addListener(event => {
       load();
     }
   } else if (event.type === "NATIVE_EVENT" && event.message.job && connection !== "disconnected") {
-    accept(event.message.job, event.message.type === "JOB_CREATED");
-    render();
+    const job = event.message.job;
+    const prior = jobs.get(job.id);
+    if (accept(job, event.message.type === "JOB_CREATED")) {
+      render();
+      if (prior?.status !== job.status && announcedStates.has(job.status)) {
+        $("jobAnnouncement").textContent = labels[job.status] + " · " + titleFor(job);
+      }
+    }
   }
 });
 $("reconnect").onclick = () => { showConnection("loading"); load(); };
@@ -256,6 +305,7 @@ $("clear").onclick = async () => {
       jobs.delete(job.id);
     }
     await load();
+    if (currentSession === session) $("notice").textContent = "Finished records cleared. Saved files remain.";
   } catch {
     if (currentSession === session) $("notice").textContent = "Could not confirm records were cleared. Reconnect to check.";
   } finally {

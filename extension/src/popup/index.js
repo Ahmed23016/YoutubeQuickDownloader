@@ -102,19 +102,20 @@ function sourceProblem(title, text, retry = false, setup = false) {
   $("setup").hidden = !setup;
 }
 
-async function loadMedia(input, source, manual = false) {
+async function loadMedia(input, source, manual = false, initiated = manual) {
   const version = ++loadVersion;
   showLoading();
+  if (initiated) $("loading").focus();
   try { url = normalizeYouTubeUrl(input); }
   catch {
     url = undefined;
     if (!companionKnown) $("native").lastElementChild.textContent = "Companion status available in Settings";
+    sourceProblem("Choose a YouTube video", settings.urlInput ? "Open a video on YouTube or enter its link." : "Open a video on YouTube. You can enable link entry in Settings.");
     if (manual) {
       $("urlInput").setAttribute?.("aria-invalid", "true");
       $("sourceError").textContent = "Enter a valid YouTube video or playlist link.";
       $("urlInput").focus?.();
     }
-    sourceProblem("Choose a YouTube video", settings.urlInput ? "Open a video on YouTube or enter its link." : "Open a video on YouTube. You can enable link entry in Settings.");
     return;
   }
   sourceName = source;
@@ -126,19 +127,25 @@ async function loadMedia(input, source, manual = false) {
     nativeStatus(true, "Companion connected");
   } catch {
     if (version !== loadVersion) return;
+    const ownsFocus = document.activeElement === $("loading");
     nativeStatus(false, "Companion unavailable");
     sourceProblem("Check companion setup", "The browser could not confirm a connection to the companion.", true, true);
+    if (ownsFocus) $("emptyTitle").focus();
     return;
   }
   try {
     const response = await send("GET_METADATA", { url, useBrowserCookies: settings.useBrowserCookies, cookieBrowser: settings.cookieBrowser });
     if (version === loadVersion) {
       if (!response?.data) throw new Error("Video details were unavailable.");
+      const ownsFocus = document.activeElement === $("loading");
       render(response.data);
+      if (ownsFocus) $("title").focus();
     }
   } catch (error) {
     if (version !== loadVersion) return;
+    const ownsFocus = document.activeElement === $("loading");
     sourceProblem("Could not load video details", error.message || "Try again or choose another link.", true);
+    if (ownsFocus) $("emptyTitle").focus();
   }
 }
 
@@ -198,6 +205,21 @@ function selectedOptions() {
     playlist:Boolean(metadata?.playlist && $("playlist").value === "true")};
 }
 
+const formatNames = {mp4: "MP4", mp3: "MP3", "original-audio": "Original audio"};
+
+function optionSummary(opts) {
+  if (opts.outputType === "mp4") return (opts.height ? "Up to " + opts.height + "p" : "Best available height") +
+    (opts.mp4Mode === "compatible" ? " · Compatible" : " · Best quality");
+  if (opts.outputType === "mp3") return opts.bitrate + " kbps · " + (opts.embedThumbnail ? "Cover art on" : "Cover art off");
+  return "Source audio";
+}
+
+function inheritedOption(opts) {
+  if (opts.outputType === "mp4") return opts.prefer60fps ? "Favor 50+ FPS" : "No 50+ FPS preference";
+  if (opts.outputType === "mp3") return opts.embedMetadata ? "Embed metadata" : "Omit metadata";
+  return "";
+}
+
 function refreshSummary() {
   if (!metadata) return;
   const opts = selectedOptions();
@@ -205,21 +227,15 @@ function refreshSummary() {
   const scope = opts.playlist ? "Entire playlist · per-item limits" : "One video";
   const size = bytes ? "Estimated " + Math.ceil(bytes/1048576) + " MiB" : "Size unknown";
   $("estimate").textContent = scope + " · " + size;
-  $("optionSummary").textContent = {
-    mp4: (opts.height ? "Up to " + opts.height + "p" : "Best available height") + (opts.mp4Mode === "compatible" ? " · Compatible" : " · Best quality"),
-    mp3: opts.bitrate + " kbps · " + (opts.embedThumbnail ? "Cover art on" : "Cover art off"),
-    "original-audio": "Source audio"
-  }[opts.outputType];
-  $("inherited").textContent = {
-    mp4: opts.prefer60fps ? "Saved frame rate preference: favor 50+ FPS, even at lower resolution." : "Saved frame rate preference: no 50+ FPS preference.",
-    mp3: opts.embedMetadata ? "Saved preference: embed metadata." : "Saved preference: omit metadata.",
-    "original-audio": ""
-  }[opts.outputType];
+  $("optionSummary").textContent = optionSummary(opts);
+  const inherited = inheritedOption(opts);
+  $("inherited").textContent = inherited ? "Saved preference · " + inherited +
+    (opts.prefer60fps && opts.outputType === "mp4" ? ", even at lower resolution" : "") : "";
   $("inherited").hidden = !$("inherited").textContent;
   $("destination").textContent = opts.outputType === "mp4" ? "Saves to your configured video folder" : "Saves to your configured audio folder";
   $("download").disabled = submitting || submittedVersion === loadVersion;
-  const format = {mp4:"MP4", mp3:"MP3", "original-audio":"original audio"}[opts.outputType];
-  $("download").textContent = submitting ? "Starting download…" : opts.playlist ? "Download playlist · " + format : "Download " + format;
+  const format = formatNames[opts.outputType];
+  $("download").textContent = submitting ? "Waiting for acknowledgement…" : opts.playlist ? "Download playlist · " + format : "Download " + format;
 }
 for (const id of ["quality","mp4Mode","playlist","bitrate","thumbnailCover"]) $(id).onchange = refreshSummary;
 
@@ -249,9 +265,9 @@ $("urlForm").onsubmit = event => {
   if (settings?.urlInput) loadMedia($("urlInput").value.trim(), "Entered link", true);
 };
 $("clipboard").onclick = () => {
-  if (settings.urlInput && settings.clipboardDetection && copiedUrl) loadMedia(copiedUrl, "Copied link");
+  if (settings.urlInput && settings.clipboardDetection && copiedUrl) loadMedia(copiedUrl, "Copied link", false, true);
 };
-$("retrySource").onclick = () => { if (url) loadMedia(url, sourceName); };
+$("retrySource").onclick = () => { if (url) loadMedia(url, sourceName, false, true); };
 $("download").onclick = async () => {
   if (!metadata || submitting || submittedVersion === loadVersion) return;
   const options = selectedOptions();
@@ -262,7 +278,10 @@ $("download").onclick = async () => {
       !confirm(metadata.isLive ? "Active livestreams may run indefinitely. Continue?" : "Large or unknown size. Allow extra space for processing. Continue?")) return;
   submitting = true;
   refreshSummary();
-  $("message").textContent = "Creating download job…";
+  const submitted = [formatNames[options.outputType], optionSummary(options), inheritedOption(options),
+    options.playlist ? "Entire playlist" : "One video"].filter(Boolean).join(" · ");
+  $("message").textContent = "Starting " + submitted + " for “" + (title || "YouTube media") +
+    "”. Changes below apply to the next request.";
   try {
     const response = await send("START_DOWNLOAD", { url, options });
     if (!response?.job) throw new Error("Start unconfirmed. Check Downloads and the destination before retrying.");

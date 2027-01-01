@@ -97,3 +97,45 @@ test("reopening selection during submission enables the current toolbar when it 
   assert.equal(current.label.textContent,"2 queued, 1 still selected");
   assert.equal(current.download.disabled,false);
 });
+
+test("rebuilds removed thumbnail controls on the same anchor and keeps selection", async () => {
+  const elements = new Map(), children = [];
+  let tick;
+  function element() {
+    return {
+      attributes:{}, classList:{add(){},remove(){}},
+      setAttribute(key,value){this.attributes[key]=value;},
+      remove(){
+        const index=children.indexOf(this);
+        if(index!==-1) children.splice(index,1);
+        this.parentElement=null;
+        if(this.id) elements.delete(this.id);
+      },
+      querySelector(selector){
+        if(selector==="span") return this.label??=element();
+        return selector.includes("close") ? this.close??=element() : this.download??=element();
+      }
+    };
+  }
+  const holder = {...element(),append(child){child.parentElement=this; children.push(child);}};
+  const anchor = {href:"https://www.youtube.com/watch?v=fixture",parentElement:holder};
+  globalThis.document = {
+    body:{append(child){elements.set(child.id,child);}}, documentElement:{},
+    getElementById:id=>elements.get(id), createElement:element, addEventListener(){},
+    querySelector:()=>null, querySelectorAll:()=>[anchor]
+  };
+  globalThis.addEventListener = (_, callback) => { tick = callback; };
+  await import("../src/content/youtube.js?replaced-children");
+  await new Promise(resolve=>setTimeout(resolve,0));
+  elements.get("yqd-selection-launcher").onclick();
+  children[1].onclick({preventDefault(){},stopPropagation(){}});
+  const original = [...children];
+  original[1].remove();
+  tick();
+  assert.deepEqual(children,original,"repair keeps the surviving control in place");
+  for (const control of [...children]) control.remove();
+  tick();
+  tick();
+  assert.equal(children.length,2);
+  assert.equal(children.find(control=>control.className==="yqd-thumbnail-select").attributes["aria-pressed"],"true");
+});

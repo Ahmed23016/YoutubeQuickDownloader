@@ -98,3 +98,13 @@
 #yqd-selection-toolbar button[data-action="download"] { background: var(--yqd-accent); border-color: var(--yqd-accent); color: #fff; }
 #yqd-selection-toolbar button[data-action="download"]:hover:not(:disabled) { background: var(--yqd-accent-hover); }
 #yqd-selection-toolbar button:disabled { opacity: .63; cursor: default; }
+
+@media (forced-colors: active) {
+  #yqd-download-button, .yqd-thumbnail-download, .yqd-thumbnail-select, #yqd-selection-launcher, #yqd-selection-toolbar {
+    --yqd-border: ButtonText; --yqd-focus: Highlight;
+  }
+  .yqd-thumbnail-download, .yqd-thumbnail-select, #yqd-selection-toolbar button[data-action="download"] {
+    border-color: ButtonText;
+  }
+  .yqd-thumbnail-select.selected { border: 3px double Highlight; }
+}

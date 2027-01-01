@@ -5,7 +5,7 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   const elements = new Map();
   function element() {
     return {
-      lastElementChild:{}, children:[],
+      lastElementChild:{}, children:[], focus(){ globalThis.document.activeElement=this; },
       replaceChildren(first){ this.children=[first]; this.firstChild=first; },
       append(child){ this.children.push(child); }
     };
@@ -15,8 +15,9 @@ test("popup discards late playlist metadata, resets scope and sends the selected
     return elements.get(id);
   }
   const documentClasses = new Set();
-  globalThis.document={getElementById:field,createElement:element,querySelectorAll:()=>[],
-    documentElement:{classList:documentClasses}};
+  const radios = ["mp4","mp3","original-audio"].map(type=>({dataset:{type}}));
+  globalThis.document={getElementById:field,createElement:element,querySelectorAll:()=>radios,
+    documentElement:{classList:documentClasses}, body:element()};
   globalThis.location={search:""};
   const playlist = "https://www.youtube.com/playlist?list=PLabc";
   const single = "https://www.youtube.com/watch?v=fixture";
@@ -47,6 +48,7 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   await field("download").onclick();
   assert.equal(starts.length,0);
   async function change(url) {
+    field("urlInput").focus();
     field("urlInput").value=url;
     field("urlForm").onsubmit({preventDefault(){}});
     await settle();
@@ -56,6 +58,7 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   resolveSlow({data:{playlist:true,playlistOnly:true,title:"Stale",qualities:[]}});
   await settle();
   assert.equal(field("title").textContent,"Item");
+  assert.equal(globalThis.document.activeElement,field("title"),"focus follows successful manual reload");
   assert.equal(field("playlistOptions").hidden,true);
   assert.equal(field("playlist").value,"false");
   assert.equal(field("quality").children.length,2);
@@ -63,10 +66,16 @@ test("popup discards late playlist metadata, resets scope and sends the selected
   assert.equal(starts.length,0,"unknown size must warn");
   globalThis.confirm=()=>true;
   const pending = field("download").onclick();
+  assert.match(field("message").textContent,/MP4.*720p.*Compatible/i);
+  radios[1].checked = true;
+  radios[1].onchange();
+  assert.match(field("optionSummary").textContent,/kbps/);
+  assert.match(field("message").textContent,/MP4.*720p.*Compatible/i);
   field("quality").onchange();
   assert.equal(field("download").disabled,true);
   await change("https://www.youtube.com/watch?v=other");
   assert.equal(field("download").disabled,true);
+  assert.match(field("message").textContent,/MP4.*720p.*Compatible/i,"pending feedback retains the submitted snapshot after a source change");
   await field("download").onclick();
   resolveStart({job:{}});
   await pending;

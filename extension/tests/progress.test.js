@@ -52,19 +52,25 @@ test("Downloads ignores late acknowledgement, list and progress snapshots and pr
   event("JOB_UPDATE", "downloading", 3, {id: "b", progress: 10, totalBytes: 2000, estimated: true, eta: 0});
   assert.equal(b.children[1].value, 10);
   assert.match(b.children[3].textContent, /estimated.*ETA 0s/);
+  const spoken = [];
+  Object.defineProperty(field("jobAnnouncement"), "textContent", {
+    get: () => spoken.at(-1), set: value => { spoken.push(value); }
+  });
   event("JOB_UPDATE", "completed", 4);
   event("JOB_COMPLETED", "completed", 4);
   event("JOB_CREATED", "queued", 0);
   calls[0].resolve({jobs: [{id: "a", status: "queued", revision: 0}, {id: "b", status: "queued", revision: 0}]});
   await settle();
   assert.equal(state(finished), "Completed");
+  assert.equal(globalThis.document.activeElement,a.children[0].children[0]);
+  assert.match(field("jobAnnouncement").textContent,/Completed/);
 
   event("JOB_UPDATE", "partial", 5, {id: "c", outputPath: "C:/fixture/result.mp4",
-    counts: {completed: 1, total: 3, skipped: 1, failed: 1}});
+    counts: {completed: 1, total: 3, skipped: 1, failed: 1}, media:{fps:"30000/1001"}});
   const partial = finished.children[1];
   assert.equal(partial.children[0].children[1].textContent, "Partially completed");
   assert.match(partial.children[4].textContent, /1 of 3 verified · 1 skipped · 1 failed/);
-  assert.match(partial.children[5].textContent, /Verified output · result.mp4/);
+  assert.match(partial.children[5].textContent, /Verified output · 29\.97 fps \(30000\/1001\) · result.mp4/);
   const [cancelPartial, retry, folder] = partial.children.at(-1).children;
   assert.equal(cancelPartial.hidden, true);
   assert.equal(folder.hidden, false);
@@ -87,7 +93,9 @@ test("Downloads ignores late acknowledgement, list and progress snapshots and pr
   assert.equal(finished.children.length, 0);
   assert.equal(jobs.children[0], b);
 
+  field("clear").focus();
   receive({type: "NATIVE_STATUS", connected: false});
+  assert.equal(globalThis.document.activeElement,field("reconnect"));
   assert.equal(jobs.children.length, 0);
   assert.match(field("connectionText").textContent, /unavailable/);
   event("JOB_UPDATE", "downloading", 4, {id: "b"});
@@ -95,5 +103,6 @@ test("Downloads ignores late acknowledgement, list and progress snapshots and pr
   receive({type: "NATIVE_STATUS", connected: true});
   calls[4].resolve({jobs: []});
   await settle();
+  assert.equal(globalThis.document.activeElement,field("connectionText"));
   assert.equal(field("activeEmpty").hidden, false);
 });

@@ -18,7 +18,8 @@
         <fieldset class="surface" id="defaults" disabled>
           <legend>Download defaults</legend>
           <p class="hint">The popup, quick downloads and batches start with the same saved defaults. Popup edits apply to that download.</p>
-          <label>Default format<select name="defaultOutputType"><option value="mp4">MP4 video</option><option value="mp3">MP3 audio</option><option value="original-audio">Original audio</option></select></label>
+          <label>Default format<select name="defaultOutputType" aria-describedby="effectiveFormat"><option value="mp4">MP4 video</option><option value="mp3">MP3 audio</option><option value="original-audio">Original audio</option></select></label>
+          <p id="effectiveFormat" class="hint" hidden></p>
           <label>Default maximum height in pixels or “best”<input name="defaultQuality" required pattern="best|[1-9][0-9]{1,3}" aria-describedby="height-help"></label>
           <p class="hint" id="height-help">Enter “best” or a height from 10 to 9999. Actual resolution can be lower.</p>
           <label>MP4 mode<select name="mp4Mode"><option value="compatible">Compatible · H.264 + AAC</option><option value="best">Best quality · source codecs</option></select></label>
@@ -56,7 +57,7 @@
         </div>
       </div>
       <div class="save-bar surface">
-        <p id="saved" role="status">Loading preferences…</p>
+        <p id="saved" role="status" tabindex="-1">Loading preferences…</p>
         <div class="settings-actions"><button type="button" id="discard" disabled>Discard changes</button><button type="submit" class="primary" id="save" disabled>Save settings</button></div>
       </div>
     </form>
@@ -65,7 +66,7 @@
       <p id="companion" role="status">Checking companion…</p>
       <p class="hint">Requires FFmpeg and FFprobe 7.1 or later from the same supported installation. The setup guide includes the Windows installation checker.</p>
       <p class="hint">The companion owns folder configuration. The documented defaults are Downloads/YouTube/Video and Downloads/YouTube/Audio. Custom locations are set in the companion’s config.json.</p>
-      <div class="settings-actions"><button id="check">Check connection</button><a href="../docs/installation.html" target="_blank" rel="noopener">Setup and diagnostics</a></div>
+      <div class="settings-actions"><button type="button" id="check">Check connection</button><a href="../docs/installation.html" target="_blank" rel="noopener">Setup and diagnostics</a></div>
     </section>
   </main>
   <script type="module" src="index.js"></script>
